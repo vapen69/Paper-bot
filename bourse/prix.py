@@ -70,7 +70,7 @@ def stooq(symbole: str, session=None) -> dict:
     s = session or requests
     r = s.get("https://stooq.com/q/d/l/", params={"s": m[0], "i": "d"}, headers=UA, timeout=15)
     if r.status_code != 200 or not r.text.startswith("Date"):
-        raise RuntimeError(f"HTTP {r.status_code}")
+        raise RuntimeError(f"HTTP {r.status_code} {r.text[:120]!r}")
     serie = {}
     for ligne in r.text.splitlines()[1:]:
         c = ligne.split(",")
