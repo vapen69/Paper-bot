@@ -39,3 +39,13 @@ def test_service_worker_ne_garde_pas_les_donnees():
     assert "url.origin !== self.location.origin" in sw
     for f in ("accueil.html", "tableau.js", "tableau.css"):
         assert f'"{f}"' in sw
+
+
+def test_page_bourse_reliee():
+    html = (DOCS / "bourse.html").read_text(encoding="utf-8")
+    assert 'rel="manifest"' in html and "viewport-fit=cover" in html
+    assert html.index("bourse-moteur.js") < html.index('src="bourse.js"')
+    assert 'href="bourse.html"' in (DOCS / "tableau.js").read_text(encoding="utf-8")
+    sw = (DOCS / "sw.js").read_text(encoding="utf-8")
+    for f in ("bourse.html", "bourse.js", "bourse-moteur.js", "bourse.css"):
+        assert f'"{f}"' in sw and (DOCS / f).exists()
