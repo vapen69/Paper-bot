@@ -434,9 +434,9 @@ function dessineP() {
 const TAGS = {achat: ["pari", "ACHAT"], vente: ["vente", "VENTE"], reglement: ["neutre", "RÉSOLU"]};
 const FLUX = {scan: ["neutre", "SCAN"], achat: ["pari", "ACHAT"], vente: ["vente", "VENTE"], reglement: ["gagne", "RÉSOLU"], baleine: ["exp", "BALEINE"], ecarte: ["neutre", "ÉCARTÉ"]};
 function renderStateP() {
-  const S = P.S, st = String(S.statut || "");
-  $("pStatut").textContent = {actif: "Actif", pause: "Pause", "coupe-circuit": "Coupe-circuit"}[st] || st;
-  $("pStatut").className = "pill " + (["actif", "pause", "coupe-circuit"].includes(st) ? st : "");
+  const S = P.S, st = S.observation && S.statut !== "pause" ? "observation" : String(S.statut || "");
+  $("pStatut").textContent = etiquetteStatut(st);
+  $("pStatut").className = "pill " + (["actif", "pause", "coupe-circuit", "observation"].includes(st) ? st : "");
   $("pPeriode").textContent = "depuis le " + new Date(S.demarre_le).toLocaleDateString("fr-FR");
   const ps = Object.values(S.pnl_strategies || {});
   const clos = ps.reduce((a, x) => a + n(x.clotures), 0), gagn = ps.reduce((a, x) => a + n(x.gagnants), 0), real = ps.reduce((a, x) => a + n(x.pnl), 0);
@@ -472,7 +472,7 @@ function renderStateP() {
   if (T.notifie && tr.length) { const t = tr[0], k = t.t + "|" + t.question + "|" + t.sens; if (P._dernier && P._dernier !== k) T.notifie(`Polymarket : ${t.sens === "reglement" ? (n(t.pnl) > 0 ? "pari gagné" : "pari perdu") : t.sens} « ${String(t.question).slice(0, 80)} »`); P._dernier = k; }
   P.premier = false;
   const sg = S.strategie || {}, ex = S.experimentale || {}, pm = S.parametres || {};
-  $("pStrat").innerHTML = `<b>${esc(sg.nom)}</b> (${sg.validee ? "validée par la recherche" : "non validée : mode observation, mises réduites"}). ${esc(sg.resume)} Mise : ${esc((n(sg.part_par_marche) * 100).toFixed(0))} % de la valeur par marché, ${esc(n(pm.positions_max))} positions au plus, écart achat/vente de ${esc((n(pm.spread_max) * 100).toFixed(0))} centimes maximum. ${esc(ex.nom)} : ${esc(ex.etat)}, budget plafonné à ${esc((n(ex.budget) * 100).toFixed(0))} %.`;
+  $("pStrat").innerHTML = `<b>${esc(sg.nom)}</b> (${sg.validee ? "validée par la recherche" : sg.observation ? "non validée" : "non validée, mises réduites"}). ${sg.observation ? "<b>Mode observation : le bot scanne et montre ce qu'il aurait fait, mais ne mise rien tant que la recherche n'a validé aucune stratégie.</b> " : ""}${esc(sg.resume)} Mise : ${esc((n(sg.part_par_marche) * 100).toFixed(0))} % de la valeur par marché, ${esc(n(pm.positions_max))} positions au plus, écart achat/vente de ${esc((n(pm.spread_max) * 100).toFixed(0))} centimes maximum. ${esc(ex.nom)} : ${esc(ex.etat)}, budget plafonné à ${esc((n(ex.budget) * 100).toFixed(0))} %.`;
   const sv = S.surveilles || [];
   $("pNbSurv").textContent = sv.length ? sv.length + " candidat(s)" : "";
   $("pSurveilles").innerHTML = sv.length ? sv.map(x => { const u = lienPoly(x.url), enPos = String(x.etat) === "en position";
@@ -613,13 +613,13 @@ async function refreshA() {
 }
 
 /* ---------- accueil ---------- */
-const etiquetteStatut = st => ({actif: "Actif", pause: "Pause", "coupe-circuit": "Coupe-circuit"}[st] || st || "…");
+const etiquetteStatut = st => ({actif: "Actif", pause: "Pause", "coupe-circuit": "Coupe-circuit", observation: "Observation"}[st] || st || "…");
 const ilYa = t => { const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)); return isNaN(m) ? "?" : m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
 const retardMin = S => S ? (Date.now() - new Date(S.maj).getTime()) / 60000 : Infinity;
 function statutPill(el, S) {
-  const st = String(S?.statut || ""), r = retardMin(S);
+  const st = S?.observation && S?.statut !== "pause" ? "observation" : String(S?.statut || ""), r = retardMin(S);
   el.textContent = r > 60 ? "Arrêté ?" : r > 15 ? "En relance" : etiquetteStatut(st);
-  el.className = "pill " + (r > 60 ? "coupe-circuit" : r > 15 ? "pause" : ["actif", "pause", "coupe-circuit"].includes(st) ? st : "");
+  el.className = "pill " + (r > 60 ? "coupe-circuit" : r > 15 ? "pause" : ["actif", "pause", "coupe-circuit", "observation"].includes(st) ? st : "");
 }
 function renderAccueil() {
   const j = new Date().toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"});

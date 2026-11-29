@@ -123,7 +123,8 @@ class Bot:
                     source = f"choix manuel, paramètres de la recherche du {str(r.get('genere_le', ''))[:10]}"
         except Exception:
             pass
-        nouvelle = {"nom": nom, "parametres": params, "validee": validee, "source": source}
+        observation = not validee and not getattr(config, "MISER_SI_NON_VALIDEE", False)
+        nouvelle = {"nom": nom, "parametres": params, "validee": validee, "source": source, "observation": observation}
         if self.strat is not None and nouvelle != self.strat:
             self.log(f"Stratégie mise à jour : {NOMS.get(nom, nom)} ({'validée' if validee else 'non validée'}, {source})")
         self.strat = nouvelle
@@ -151,7 +152,9 @@ class Bot:
                      "les positions ouvertes vont jusqu'à leur résolution (commande « tout_vendre » pour sortir avant).")
 
     def peut_entrer(self):
-        return self.statut == "actif" and not self.gel_jour
+        """Aucune entrée en mode observation (stratégie non validée), en pause, en coupe-circuit ou après la
+        limite de perte du jour."""
+        return self.statut == "actif" and not self.gel_jour and not self.strat.get("observation")
 
     def refus_risque(self, m, mise, strategie):
         """Raison pour laquelle le portefeuille refuse cette entrée, ou None."""
@@ -216,7 +219,7 @@ class Bot:
         self.univers = {m["id"]: m for m in lot}
         self.par_jeton = {j: (m, i) for m in self.univers.values() for i, j in enumerate(m["jetons"])}
         self.stats["marches_scannes"] = len(self.univers)
-        self.stats["avec_frais"] = sum(1 for m in self.univers.values() if (m["frais_bps"] or 0) > 0)
+        self.stats["avec_frais"] = sum(1 for m in self.univers.values() if api.taux_frais(m) > 0)
         self.stats["dernier_scan"] = maintenant()
         self.chercher_entrees()
 
@@ -244,6 +247,8 @@ class Bot:
             etat = "candidat"
             if any(p["marche_id"] == m["id"] for p in self.pf.positions.values()):
                 etat = "en position"
+            elif self.strat.get("observation"):
+                etat = "observation : aucune mise"
             elif not self.peut_entrer():
                 etat = "entrées suspendues"
             elif essais < config.CARNETS_PAR_SCAN:
@@ -290,7 +295,7 @@ class Bot:
         if refus is None:
             # Polymarket impose un minimum de parts par ordre : on relève la mise si besoin, sans jamais la doubler
             ask = carnet["asks"][0][0]
-            plancher = m["parts_min"] * (ask + execution.frais_taker(1.0, ask, m["frais_bps"])) * 1.03
+            plancher = m["parts_min"] * (ask + execution.frais_taker(1.0, ask, api.taux_frais(m), m.get("frais_exposant", 1.0))) * 1.03
             if plancher > mise:
                 if plancher > 2 * mise or plancher > self.pf.cash - config.RESERVE_CASH * self.valeur():
                     refus = "mise trop petite pour le minimum de parts"
@@ -298,7 +303,7 @@ class Bot:
                     mise = plancher
         if refus is None:
             execu = execution.acheter_carnet(carnet["asks"], mise, min(limite or 1.0, config.PRIX_ENTREE_MAX),
-                                             m["frais_bps"])
+                                             api.taux_frais(m), m.get("frais_exposant", 1.0))
             if execu is None or execu["parts"] < m["parts_min"] or \
                     execu["cout"] + execu["frais"] < config.REMPLISSAGE_MIN * mise:
                 refus = "carnet trop mince pour la mise"
@@ -310,7 +315,7 @@ class Bot:
         t = maintenant()
         infos = {"marche_id": m["id"], "condition_id": m["condition_id"], "question": m["question"],
                  "issue": m["issues"][cote], "index": cote, "url": m["url"], "strategie": strategie,
-                 "categorie": m["categorie"], "evenement": m["evenement"], "frais_bps": m["frais_bps"],
+                 "categorie": m["categorie"], "evenement": m["evenement"], "frais_taux": api.taux_frais(m), "frais_exposant": m.get("frais_exposant", 1.0),
                  "echeance": api.iso(m["echeance"]) if m["echeance"] else None,
                  "sortie_le": time.time() + sortie_h * 3600 if sortie_h else None}
         if not self.pf.acheter(jeton, execu, infos, t, raison):
@@ -407,7 +412,7 @@ class Bot:
             self.carnets[jeton] = carnet
         except Exception:
             carnet = self.carnets.get(jeton) or {"bids": []}
-        execu = execution.vendre_carnet(carnet["bids"], p["parts"], 0.0, p.get("frais_bps"))
+        execu = execution.vendre_carnet(carnet["bids"], p["parts"], 0.0, api.taux_frais(p), p.get("frais_exposant", 1.0))
         if execu is None:
             self.erreur("vente" + jeton, f"Vente impossible pour l'instant sur « {court(p['question'])} » : aucun acheteur dans le carnet.")
             return False
@@ -533,14 +538,16 @@ class Bot:
             "dernier_controle_id": self.dernier_controle,
             "strategie": {"id": nom, "nom": NOMS.get(nom, nom), "resume": resume, "validee": self.strat["validee"],
                           "source": self.strat["source"], "parametres": params,
-                          "part_par_marche": self.part_par_marche()},
+                          "observation": bool(self.strat.get("observation")),
+                          "part_par_marche": 0.0 if self.strat.get("observation") else self.part_par_marche()},
+            "observation": bool(self.strat.get("observation")),
             "experimentale": {"id": EXPERIMENTALE, "nom": NOMS[EXPERIMENTALE], "etat": self.baleines_etat if config.BALEINES_ACTIF else "désactivée",
                               "budget": config.BALEINES_BUDGET, "part": config.BALEINES_PART},
             "parametres": {"positions_max": config.POSITIONS_MAX, "reserve_cash": config.RESERVE_CASH,
                            "spread_max": config.SPREAD_MAX, "liquidite_min": config.LIQUIDITE_MIN,
                            "coupe_circuit": config.COUPE_CIRCUIT_DD, "perte_jour_max": config.PERTE_JOUR_MAX,
                            "part_max_categorie": config.PART_MAX_CATEGORIE,
-                           "frais_bps_si_absent": config.FRAIS_BPS_SI_ABSENT},
+                           "frais_taux_si_inconnu": config.FRAIS_TAUX_SI_INCONNU},
             "risque": {"jour": self.jour, "valeur_debut_jour": self.valeur_debut_jour, "gel_jour": self.gel_jour,
                        "exposition_categories": expo},
             "refroidissement": self.refroidissement,
@@ -598,7 +605,8 @@ class Bot:
         debut = time.time()
         self.log(f"Démarrage de session. Valeur : {self.valeur():.2f} $ fictifs, statut : {self.statut}, stratégie : "
                  f"{NOMS.get(self.strat['nom'], self.strat['nom'])} "
-                 f"({'validée par la recherche' if self.strat['validee'] else 'NON validée, mode observation à mises réduites'})")
+                 f"({'validée par la recherche' if self.strat['validee'] else 'NON validée'}"
+                 f"{' : MODE OBSERVATION, aucune mise' if self.strat.get('observation') else ''})")
         derniers = {}
         taches = [("résolutions", config.RESOLUTION_S, self.verifier_resolutions),
                   ("commandes", config.CONTROLE_S, self.lire_controle),

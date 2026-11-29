@@ -129,6 +129,33 @@ def categorie(texte):
     return "autre"
 
 
+def lire_frais(brut):
+    """Taux de frais taker du marché d'après Gamma : (taux, exposant). Taux None = inconnu (voir taux_frais).
+    feesEnabled false = marché sans frais. feeSchedule.rate est une fraction (0.05 = 5 %)."""
+    fs = brut.get("feeSchedule") if isinstance(brut.get("feeSchedule"), dict) else {}
+    exposant = nombre(fs.get("exponent"), 1.0)
+    if exposant is None or exposant <= 0:
+        exposant = 1.0
+    if brut.get("feesEnabled") is False:
+        return 0.0, exposant
+    taux = nombre(fs.get("rate"))
+    if taux is not None and 0 <= taux <= 1:
+        return taux, exposant
+    if brut.get("feesEnabled") is None and nombre(brut.get("takerBaseFee")) == 0:
+        return 0.0, exposant            # ancien champ explicitement à zéro, sans autre information
+    return None, exposant
+
+
+def taux_frais(m):
+    """Taux effectif d'un marché ou d'une position : celui du marché s'il est connu, sinon le plus haut taux
+    officiel de sa catégorie (prudent)."""
+    t = m.get("frais_taux") if isinstance(m, dict) else None
+    if t is not None:
+        return float(t)
+    cat = m.get("categorie") if isinstance(m, dict) else None
+    return config.FRAIS_TAUX_PAR_CATEGORIE.get(cat, config.FRAIS_TAUX_SI_INCONNU)
+
+
 def parse_marche(brut):
     """Marché Gamma -> dictionnaire propre, ou None si le marché n'est pas un marché binaire exploitable."""
     if not isinstance(brut, dict):
@@ -148,7 +175,7 @@ def parse_marche(brut):
     tags = " ".join(str(t.get("label") or t.get("slug") or "") for t in (evt.get("tags") or brut.get("tags") or [])
                     if isinstance(t, dict))
     question = str(brut.get("question") or evt.get("title") or slug)
-    frais = nombre(brut.get("takerBaseFee"))
+    frais_taux, frais_exposant = lire_frais(brut)
     bid, ask = nombre(brut.get("bestBid")), nombre(brut.get("bestAsk"))
     spread = nombre(brut.get("spread"))
     if spread is None and bid is not None and ask is not None:
@@ -173,7 +200,8 @@ def parse_marche(brut):
         "accepte_ordres": brut.get("acceptingOrders") is not False and brut.get("enableOrderBook") is not False,
         "uma": str(brut.get("umaResolutionStatus") or ""),
         "neg_risk": bool(brut.get("negRisk")),
-        "frais_bps": frais,                     # None si le champ est absent
+        "frais_taux": frais_taux,               # fraction (0.05 = 5 %), None si le marché ne l'expose pas
+        "frais_exposant": frais_exposant,
         "parts_min": nombre(brut.get("orderMinSize"), config.PARTS_MIN),
         "categorie": categorie(question + " " + tags + " " + evt_slug),
     }

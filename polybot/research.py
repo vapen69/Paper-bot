@@ -9,8 +9,9 @@ Méthode
   Le résultat du marché ne sert qu'au règlement final.
 - Coûts : l'historique ne contient pas le carnet, donc on paie un demi-écart supposé à chaque achat et à chaque
   vente : 1 centime, ou 2 % de la distance au bord le plus proche (min(prix, 1 - prix)), le plus grand des deux.
-  Frais taker : (takerBaseFee / 10000) x min(prix, 1 - prix) par part, avec le takerBaseFee du marché s'il est
-  connu, sinon l'hypothèse de polybot/config.py. Aucun frais au règlement.
+  Frais taker, formule officielle de Polymarket : taux x prix x (1 - prix) par part. Taux = le plus haut des deux :
+  taux exposé par le marché, ou plus haut taux officiel de sa catégorie (polybot/config.py). Beaucoup de marchés
+  anciens étaient sans frais : on leur applique quand même le barème d'aujourd'hui. Aucun frais au règlement.
 - Le capital reste bloqué jusqu'à la résolution : on mesure donc le rendement par dollar et par jour immobilisé,
   et on rejoue un portefeuille de 100 dollars avec les mêmes limites que le bot (taille, nombre de positions).
 - Découpage dans le temps : les 2 premiers tiers servent à choisir les paramètres (petite grille), le dernier
@@ -21,10 +22,12 @@ RÈGLE DE SÉLECTION, écrite avant de voir le moindre résultat (fonction chois
    au moins 50 trades sur au moins 30 événements différents ; rendement moyen par trade positif avec un t de
    Student par événement >= 2,5 (seuil relevé car 4 stratégies sont testées) ; rendement sur capital immobilisé
    supérieur à celui de la référence « hasard » ; pire baisse du portefeuille simulé <= 25 % ; et rendement moyen
-   encore positif avec les frais taker actuels (1000 points de base) appliqués à tous les marchés ;
+   encore positif avec les frais taker au plus haut taux officiel (0,07) appliqués à tous les marchés
+   (ce test de résistance s'appelait « 1000 points de base » avec l'ancienne formule, fausse et environ 4 à 10 fois
+   trop chère ; corrigé le 29/11/2026 d'après la documentation, le reste de la règle est inchangé) ;
 2. parmi les éligibles, on retient le meilleur rendement annualisé du portefeuille simulé ;
-3. si aucune n'est éligible, on le dit : aucune stratégie n'est validée. Le bot tourne alors en mode observation
-   (favori proche de l'échéance, mises réduites), sans prétendre à un avantage.
+3. si aucune n'est éligible, on le dit : aucune stratégie n'est validée. Le bot tourne alors en mode observation :
+   il scanne et montre ses signaux, mais ne mise rien.
 """
 import argparse
 import heapq
@@ -36,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import api, config
+from . import api, config, execution
 from .strategies import H, JOUR, REFERENCE, STRATEGIES
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -56,19 +59,20 @@ BUDGET_TELECHARGEMENT_S = 100 * 60
 PART_APPRENTISSAGE = 2 / 3
 TRADES_MIN_GRILLE = 30
 TRADES_MIN, EVENEMENTS_MIN, T_MIN, DD_MAX = 50, 30, 2.5, 25.0
-FRAIS_ACTUELS_BPS = 1000.0
+FRAIS_STRESS_TAUX = config.FRAIS_TAUX_MAX   # 0,07 : plus haut taux officiel
 ECART_MAX_EXECUTION_S = 24 * H  # si le point suivant est à plus de 24 h, on ne peut pas prétendre exécuter
 
 REGLE = ("Éligible si, sur le dernier tiers jamais vu et coûts déduits : au moins 50 trades sur 30 événements, "
          "rendement moyen positif avec t par événement >= 2,5, rendement sur capital immobilisé supérieur à la "
          "référence hasard, pire baisse du portefeuille simulé <= 25 %, et rendement moyen encore positif avec "
-         "1000 points de base de frais taker partout. Parmi les éligibles : meilleur rendement annualisé du "
-         "portefeuille simulé. Sinon : aucune stratégie validée, mode observation à mises réduites.")
+         "les frais taker au plus haut taux officiel (0,07 x prix x (1 - prix) par part) partout. Parmi les éligibles : "
+         "meilleur rendement annualisé du portefeuille simulé. Sinon : aucune stratégie validée, mode observation "
+         "sans mise.")
 
 SCENARIOS = {
-    "base": {"spread_mult": 1.0, "frais_bps_min": None},
-    "frais_actuels": {"spread_mult": 1.0, "frais_bps_min": FRAIS_ACTUELS_BPS},
-    "spread_double": {"spread_mult": 2.0, "frais_bps_min": FRAIS_ACTUELS_BPS},
+    "base": {"spread_mult": 1.0, "frais_taux_min": None},
+    "frais_actuels": {"spread_mult": 1.0, "frais_taux_min": FRAIS_STRESS_TAUX},   # nom gardé pour le tableau de bord
+    "spread_double": {"spread_mult": 2.0, "frais_taux_min": FRAIS_STRESS_TAUX},
 }
 
 
@@ -77,12 +81,17 @@ def demi_spread(prix):
     return max(0.01, 0.02 * min(prix, 1.0 - prix))
 
 
+def taux_recherche(marche, couts=None):
+    """Taux de frais appliqué dans la recherche : jamais moins que le barème actuel de la catégorie."""
+    bareme = config.FRAIS_TAUX_PAR_CATEGORIE.get(marche.get("categorie"), config.FRAIS_TAUX_SI_INCONNU)
+    taux = max(bareme, marche.get("frais_taux") or 0.0)
+    if couts and couts.get("frais_taux_min") is not None:
+        taux = max(taux, couts["frais_taux_min"])
+    return taux
+
+
 def _frais_part(prix, marche, couts):
-    bps = marche.get("frais_bps")
-    bps = config.FRAIS_BPS_SI_ABSENT if bps is None else bps
-    if couts.get("frais_bps_min") is not None:
-        bps = max(bps, couts["frais_bps_min"])
-    return bps / 10000.0 * min(prix, 1.0 - prix)
+    return execution.frais_taker(1.0, prix, taux_recherche(marche, couts))
 
 
 # ---------- simulation d'un marché ----------
@@ -280,7 +289,7 @@ def choisir(resultats):
         if s["portefeuille"]["drawdown_max_pct"] > DD_MAX:
             refus.append(f"pire baisse trop forte ({s['portefeuille']['drawdown_max_pct']:.0f} %)")
         if s["scenarios"]["frais_actuels"]["rend_moyen_pct"] <= 0:
-            refus.append("ne survit pas aux frais taker actuels")
+            refus.append("ne survit pas aux frais taker au taux maximum")
         s["eligible"], s["refus"] = not refus, refus
         if not refus:
             eligibles.append(s)
@@ -332,16 +341,17 @@ def analyser(marches, infos, journal=print):
             etat = (f"perd de l'argent sur la période jamais vue ({o['rend_moyen_pct']:+.2f} % par trade, "
                     f"{o['gagnants_pct']:.0f} % de gagnants pour un prix moyen payé de {o['prix_moyen']:.3f})")
         verdict = (f"{prefixe}Aucune des {len(resultats) - 1} stratégies testées ne passe la règle fixée à l'avance : "
-                   "aucun avantage prouvé une fois les coûts déduits. Le bot tourne donc en MODE OBSERVATION, à "
-                   f"mises réduites, avec {elu['nom']}, qui {etat}. Il ne faut pas en attendre de gain : "
+                   "aucun avantage prouvé une fois les coûts déduits. Le bot tourne donc en MODE OBSERVATION, sans "
+                   f"aucune mise ; il surveille {elu['nom']}, qui {etat}. Il ne faut pas en attendre de gain : "
                    f"la référence au hasard fait {ref['oos']['rend_moyen_pct']:+.2f} % par trade.")
     ecarts = np.concatenate([np.diff(m["t"]) for m in marches[:500]])
     nb_combos = sum(s["nb_combos"] for s in resultats)
     avertissements = [
         "L'historique ne contient pas le carnet d'ordres : le prix payé est le prix de l'historique plus un demi-écart "
         "supposé (1 centime au minimum). Sur un marché peu liquide, l'écart réel peut être bien plus large.",
-        "Frais taker : champ takerBaseFee du marché s'il existe, sinon l'hypothèse de la configuration. Le scénario "
-        "« frais actuels » applique 1000 points de base à tous les marchés.",
+        "Frais taker : formule officielle taux x prix x (1 - prix) par part, avec le plus haut taux officiel de la "
+        "catégorie (ou celui du marché s'il est plus haut), même pour les anciens marchés qui étaient sans frais. Le "
+        "test de résistance applique 0,07, le plus haut taux officiel, à tous les marchés.",
         "Les marchés sont choisis d'après leur volume final, connu seulement après coup : léger biais favorable.",
         "L'échéance utilisée est celle affichée par Gamma aujourd'hui ; elle a pu être modifiée pendant la vie du marché.",
         "Près de l'échéance, un prix de 95 % peut refléter un résultat déjà connu mais pas encore réglé (risque de "
@@ -359,8 +369,9 @@ def analyser(marches, infos, journal=print):
         "periode": {"debut": api.iso(debut), "fin": api.iso(fin), "coupure": api.iso(t_coupe)},
         "pas_median_min": round(float(np.median(ecarts)) / 60, 0) if len(ecarts) else None,
         "couts": {"demi_spread": "max(1 centime, 2 % x min(prix, 1 - prix))",
-                  "frais": "takerBaseFee / 10000 x min(prix, 1 - prix) par part",
-                  "frais_bps_si_absent": config.FRAIS_BPS_SI_ABSENT, "frais_actuels_bps": FRAIS_ACTUELS_BPS},
+                  "frais": "taux x prix x (1 - prix) par part (formule officielle Polymarket)",
+                  "frais_taux_par_categorie": config.FRAIS_TAUX_PAR_CATEGORIE,
+                  "frais_taux_si_inconnu": config.FRAIS_TAUX_SI_INCONNU, "frais_stress_taux": FRAIS_STRESS_TAUX},
         "limites_portefeuille": {"part_par_marche": config.PART_PAR_MARCHE, "positions_max": config.POSITIONS_MAX,
                                  "reserve_cash": config.RESERVE_CASH},
         "regle_selection": REGLE, "nb_combos_total": nb_combos, "reference": REFERENCE,
@@ -391,7 +402,7 @@ def ecrire(resultat, dossier=SORTIE):
         "## Règle de sélection (fixée avant les résultats)", "", r["regle_selection"], "",
         "## Résultats sur la période jamais vue, coûts déduits", "",
         "| Stratégie | Trades | Gagnants | Prix moyen payé | Gain par part | Rendement par trade | t | Jours bloqués | "
-        "Capital immobilisé (par an) | Pire série | Portefeuille 100 $ | Pire baisse | Avec frais actuels | Éligible |",
+        "Capital immobilisé (par an) | Pire série | Portefeuille 100 $ | Pire baisse | Avec frais max (0,07) | Éligible |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in r["strategies"]:
@@ -409,7 +420,7 @@ def ecrire(resultat, dossier=SORTIE):
                    f"- Paramètres retenus sur l'apprentissage : `{json.dumps(s['parametres_retenus'], ensure_ascii=False)}` "
                    f"({s['nb_combos']} combinaison(s) essayée(s))",
                    f"- Apprentissage : {a['nb_trades']} trades, {_p(a['rend_moyen_pct'])} par trade, t = {a['t_stat']:.2f}",
-                   f"- Test avec écart de prix doublé et frais actuels : "
+                   f"- Test avec écart de prix doublé et frais au taux max : "
                    f"{_p(s['scenarios']['spread_double']['rend_moyen_pct'])} par trade",
                    "- Refus : " + ("aucun, stratégie éligible" if s["eligible"] else " ; ".join(s["refus"])), ""]
     lignes += ["## Limites à garder en tête", ""] + [f"- {a}" for a in r["avertissements"]] + [""]
@@ -459,7 +470,7 @@ def _construire(m, pts):
         return None
     return {"id": m["id"], "question": m["question"], "evenement": m["evenement"], "categorie": m["categorie"],
             "oui_non": m["issues"][0].strip().lower() == "yes", "fin": m.get("echeance"), "cloture": float(cloture),
-            "issue0": final[0], "frais_bps": m.get("frais_bps"), "volume": m.get("volume"),
+            "issue0": final[0], "frais_taux": m.get("frais_taux"), "volume": m.get("volume"),
             "t": np.array([t for t, _ in pts], dtype=float), "p": np.array([p for _, p in pts], dtype=float)}
 
 
@@ -538,7 +549,7 @@ def synthetique(nb=600, graine=7, biais=0.0, jours=420):
         marches.append({"id": f"s{i}", "question": f"Marché fictif {i}", "evenement": f"e{i // 2}",
                         "categorie": ["sport", "crypto", "politique", "autre"][i % 4], "oui_non": i % 3 != 0,
                         "fin": float(t[-1] + H), "cloture": float(t[-1] + 3 * H),
-                        "issue0": 1.0 if rnd.random() < vrai else 0.0, "frais_bps": 0.0 if i % 2 else None,
+                        "issue0": 1.0 if rnd.random() < vrai else 0.0, "frais_taux": 0.0 if i % 2 else None,
                         "volume": 50000.0, "t": t, "p": np.round(p, 3)})
     return marches
 

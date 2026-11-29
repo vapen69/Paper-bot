@@ -18,7 +18,7 @@ def marche(i=1, prix0=0.92, jours=2.0, oui_non=True, **kw):
          "prix": [prix0, 1 - prix0], "bid": prix0 - 0.005, "ask": prix0 + 0.005, "spread": 0.01,
          "volume24h": 50000.0, "volume": 1e6, "liquidite": 20000.0, "debut": now - 86400 * 30,
          "echeance": now + jours * 86400, "ferme_le": None, "actif": True, "ferme": False, "accepte_ordres": True,
-         "uma": "", "neg_risk": False, "frais_bps": 0.0, "parts_min": 5.0, "categorie": "autre"}
+         "uma": "", "neg_risk": False, "frais_taux": 0.0, "frais_exposant": 1.0, "parts_min": 5.0, "categorie": "autre"}
     m.update(kw)
     return m
 
@@ -46,7 +46,7 @@ def test_chaque_strategie_a_son_capital(arene):
 
 def test_arene_ne_touche_pas_au_bot_en_direct():
     assert runner.BRANCHE == "data-arena" and runner.DATA.name == "arene_out"
-    assert pconf.STRATEGIE_FORCEE == "contre_mouvement"
+    assert pconf.STRATEGIE_FORCEE is None and pconf.MISER_SI_NON_VALIDEE is False
 
 
 def test_scan_achete_seulement_dans_les_bons_portefeuilles(arene, monkeypatch):

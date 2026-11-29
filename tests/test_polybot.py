@@ -81,6 +81,8 @@ def poly(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "DATA", tmp_path / "out")
     monkeypatch.setattr(runner, "CONTROLE", tmp_path / "control_poly.json")
     monkeypatch.setattr(runner, "PUBLIER", False)
+    # la mécanique d'achat est testée avec des mises ; le mode observation (réglage réel) a son propre test
+    monkeypatch.setattr(config, "MISER_SI_NON_VALIDEE", True)
     return faux
 
 
@@ -103,10 +105,13 @@ def test_parse_marches_gamma():
     assert [m["id"] for m in ok] == ["501", "502", "503", "504", "505", "508"]   # 3 issues, abîmés : ignorés
     m = ok[0]
     assert m["issues"] == ["Yes", "No"] and m["prix"] == [0.93, 0.07] and len(m["jetons"]) == 2
-    assert m["jetons"][0] == "50100000000000000000001" and m["frais_bps"] == 1000
+    assert m["jetons"][0] == "50100000000000000000001" and m["frais_taux"] == 0.05
     assert m["url"] == "https://polymarket.com/event/evenement-1" and m["evenement"] == "9001"
     assert m["categorie"] == "economie" and ok[1]["categorie"] == "sport" and ok[2]["categorie"] == "crypto"
-    assert ok[1]["frais_bps"] == 0 and ok[5]["frais_bps"] is None
+    assert ok[1]["frais_taux"] == 0 and ok[2]["frais_taux"] == 0 and ok[5]["frais_taux"] is None   # "0", false, absent
+    assert ok[3]["frais_taux"] is None                     # seul l'ancien takerBaseFee = 1000 : unités inconnues
+    assert api.taux_frais(ok[5]) == config.FRAIS_TAUX_PAR_CATEGORIE.get(ok[5]["categorie"], config.FRAIS_TAUX_SI_INCONNU)
+    assert api.taux_frais({"categorie": "crypto"}) == 0.07 and api.taux_frais({"categorie": "zzz"}) == 0.05
     assert ok[5]["liquidite"] == 25000.5 and ok[5]["volume24h"] == 70000 and ok[5]["prix"] == [0.9, 0.1]
 
 
@@ -157,11 +162,22 @@ def test_achat_remonte_le_carnet():
 
 
 def test_frais_taker_dans_le_budget():
-    e = execution.acheter_carnet([(0.90, 1000)], 9.1, frais_bps=1000)
-    assert e["frais"] == pytest.approx(e["parts"] * 0.1 * 0.10)                  # 10 % x min(0,9 ; 0,1) par part
-    assert e["cout"] + e["frais"] == pytest.approx(9.1) and e["parts"] == pytest.approx(10)
+    e = execution.acheter_carnet([(0.90, 1000)], 9.045, taux=0.05)
+    assert e["frais"] == pytest.approx(e["parts"] * 0.05 * 0.9 * 0.1)            # 5 % x 0,9 x 0,1 par part
+    assert e["cout"] + e["frais"] == pytest.approx(9.045) and e["parts"] == pytest.approx(10)
     assert execution.frais_taker(10, 0.9, 0) == 0
-    assert execution.frais_taker(10, 0.9, None) == pytest.approx(10 * 0.1 * config.FRAIS_BPS_SI_ABSENT / 10000)
+    assert execution.frais_taker(10, 0.9, None) == pytest.approx(10 * config.FRAIS_TAUX_SI_INCONNU * 0.09)
+
+
+def test_frais_formule_officielle():
+    # exemples de la documentation Polymarket (100 parts) : 1,75 $ à 0,07 et p = 0,5 ; 0,94 $ à 0,05 et p = 0,25
+    assert execution.frais_taker(100, 0.5, 0.07) == pytest.approx(1.75)
+    assert execution.frais_taker(100, 0.25, 0.05) == pytest.approx(0.9375)
+    assert execution.frais_taker(100, 0.5, 0.01) == pytest.approx(0.25)
+    assert execution.frais_taker(100, 1.0, 0.05) == 0 and execution.frais_taker(100, 0.0, 0.05) == 0
+    # symétrique et maximal à 50 %
+    assert execution.frais_taker(1, 0.2, 0.05) == pytest.approx(execution.frais_taker(1, 0.8, 0.05))
+    assert execution.frais_taker(1, 0.5, 0.05) > execution.frais_taker(1, 0.4, 0.05)
 
 
 def test_vente_descend_le_carnet():
@@ -233,13 +249,13 @@ def test_le_resultat_ne_sert_qu_au_reglement():
 def test_execution_au_point_suivant_et_couts():
     t = 1_750_000_000 + 3600.0 * np.arange(6)
     m = {"id": "m", "evenement": "e", "categorie": "autre", "oui_non": True, "fin": float(t[-1] + 7200),
-         "cloture": float(t[-1] + 9000), "issue0": 1.0, "frais_bps": 1000.0,
+         "cloture": float(t[-1] + 9000), "issue0": 1.0, "frais_taux": 0.05,
          "t": t, "p": np.array([0.5, 0.5, 0.90, 0.92, 0.93, 0.93])}
     tr = research.simuler_marche(m, "favori_echeance", {"prix_min": 0.85, "prix_max": 0.97, "jours_max": 3})
     assert len(tr) == 1
     x = tr[0]
     assert x["t_in"] == t[3]                                                     # signal vu à t[2], exécuté à t[3]
-    assert x["cout"] == pytest.approx(0.93 + 0.1 * 0.07)                         # 0,92 + 1 centime, puis frais
+    assert x["cout"] == pytest.approx(0.93 + 0.05 * 0.93 * 0.07)                 # 0,92 + 1 centime, puis frais
     assert x["revenu"] == 1.0 and x["motif"] == "resolution" and x["t_out"] == m["cloture"]
     perdu = research.simuler_marche(dict(m, issue0=0.0), "favori_echeance", {"prix_min": 0.85, "prix_max": 0.97, "jours_max": 3})
     assert perdu[0]["revenu"] == 0.0 and perdu[0]["rend"] == -1.0
@@ -301,7 +317,7 @@ def test_construire_marche_de_recherche():
     m = api.parse_marche(fixture("gamma_marche_resolu.json"))
     pts = [(m["ferme_le"] - 3600 * (40 - i), 0.5 + 0.01 * i) for i in range(40)] + [(m["ferme_le"] + 50000, 1.0)]
     r = research._construire(m, pts)
-    assert r["issue0"] == 1.0 and len(r["t"]) == 40 and r["oui_non"] and r["frais_bps"] == 1000
+    assert r["issue0"] == 1.0 and len(r["t"]) == 40 and r["oui_non"] and r["frais_taux"] is None
     assert research._construire(m, pts[:10]) is None                             # historique trop court
     assert research._construire(api.parse_marche(fixture("gamma_marche_annule.json")), pts) is None
 
@@ -524,3 +540,16 @@ def test_aucun_code_d_ordre_reel():
         txt = f.read_text().lower()
         for mot in interdits:
             assert mot not in txt, (f.name, mot)
+
+
+def test_observation_aucune_mise_si_rien_n_est_valide(poly, monkeypatch):
+    monkeypatch.setattr(config, "MISER_SI_NON_VALIDEE", False)                  # réglage réel du bot
+    assert config.STRATEGIE_FORCEE is None
+    bot = runner.Bot()
+    assert not bot.strat["validee"] and bot.strat["observation"] and not bot.peut_entrer()
+    bot.scanner()
+    bot.suivre_baleines()
+    assert not bot.pf.positions and bot.pf.nb_trades == 0 and bot.pf.cash == config.CAPITAL_DEPART
+    assert bot.surveilles and all(s["etat"] == "observation : aucune mise" for s in bot.surveilles)
+    e = bot.construire_etat()
+    assert e["observation"] and e["strategie"]["observation"] and e["strategie"]["part_par_marche"] == 0

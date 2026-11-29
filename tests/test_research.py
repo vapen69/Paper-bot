@@ -289,6 +289,8 @@ def test_telechargement_pagine_et_cache(monkeypatch, tmp_path):
 
 def test_panneau_converti_en_eur(monkeypatch, tmp_path):
     _faux_coinbase(monkeypatch, tmp_path)
+    # heure figée : sinon, une fois sur 50, la première heure tombe sur un « trou » simulé et le test échoue
+    monkeypatch.setattr(data.time, "time", lambda: 1_790_000_000.0)
     ouv, clo, infos = data.panneau(annees=0.1, journal=lambda m: None)
     assert infos["devise"] == "EUR" and list(clo.columns) == data.UNIVERS
     assert len(clo) == int(0.1 * 365 * 24) + 1 and not clo.isna().any().any() and not ouv.isna().any().any()

@@ -23,7 +23,7 @@ Stratégies (petite grille de seuil : 3, 5 ou 10 points)
 
 RÈGLE DE SÉLECTION, écrite avant de voir le moindre résultat : identique à polybot/research.py (dernier tiers
 jamais vu, au moins 50 trades sur 30 événements, rendement moyen positif avec t >= 2,5, mieux que le hasard sur le
-capital immobilisé, rendement encore positif avec 1000 points de base de frais taker partout) ; la pire baisse est
+capital immobilisé, rendement encore positif avec les frais taker au plus haut taux officiel, 0,07, partout) ; la pire baisse est
 mesurée sur une suite de mises de 4 % d'un capital de 100 dollars, dans l'ordre des règlements, et doit rester
 <= 25 %. Si rien ne passe : aucune stratégie validée, rien ne change dans le bot en direct.
 """
@@ -37,9 +37,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import api, config
-from .research import (CACHE, DD_MAX, EVENEMENTS_MIN, FRAIS_ACTUELS_BPS, PART_APPRENTISSAGE, SORTIE, T_MIN,
-                       TRADES_MIN, TRADES_MIN_GRILLE, _historique_marche, demi_spread, metriques, t_par_evenement)
+from . import api, config, execution
+from .research import (CACHE, DD_MAX, EVENEMENTS_MIN, FRAIS_STRESS_TAUX, PART_APPRENTISSAGE, SORTIE, T_MIN,
+                       TRADES_MIN, TRADES_MIN_GRILLE, _historique_marche, demi_spread, metriques, t_par_evenement,
+                       taux_recherche)
 from .strategies import H, JOUR
 
 MOIS = 15
@@ -52,7 +53,7 @@ BUDGET_TELECHARGEMENT_S = 80 * 60
 SEUILS = [0.03, 0.05, 0.10]
 MISE = 0.04
 
-SCENARIOS = {"base": {"frais_bps_min": None}, "frais_actuels": {"frais_bps_min": FRAIS_ACTUELS_BPS}}
+SCENARIOS = {"base": {"frais_taux_min": None}, "frais_actuels": {"frais_taux_min": FRAIS_STRESS_TAUX}}
 
 STRATEGIES = {
     "panier": "Si la somme des Oui dépasse 1 + seuil, acheter le Non de toutes les issues ; sous 1 - seuil, acheter "
@@ -65,8 +66,8 @@ REFERENCE = "hasard"
 
 REGLE = ("Éligible si, sur le dernier tiers jamais vu et coûts déduits : au moins 50 trades sur 30 événements, "
          "rendement moyen positif avec t par événement >= 2,5, rendement sur capital immobilisé supérieur à la "
-         "référence hasard, pire baisse (mises de 4 %) <= 25 %, et rendement moyen encore positif avec 1000 points "
-         "de base de frais taker partout. Sinon : aucune stratégie validée, le bot en direct ne change pas.")
+         "référence hasard, pire baisse (mises de 4 %) <= 25 %, et rendement moyen encore positif avec les frais "
+         "taker au plus haut taux officiel (0,07) partout. Sinon : aucune stratégie validée, le bot en direct ne change pas.")
 
 
 # ---------- panneau de prix ----------
@@ -85,16 +86,14 @@ def panneau(evt):
     return g, P
 
 
-def _frais(prix, frais_bps, couts):
-    bps = config.FRAIS_BPS_SI_ABSENT if frais_bps is None else frais_bps
-    if couts.get("frais_bps_min") is not None:
-        bps = max(bps, couts["frais_bps_min"])
-    return bps / 10000.0 * min(prix, 1.0 - prix)
+def _frais(prix, jambe, couts):
+    """Frais taker officiels (taux x prix x (1 - prix)), taux jamais sous le barème actuel de la catégorie."""
+    return execution.frais_taker(1.0, prix, taux_recherche(jambe or {}, couts))
 
 
-def _achat(prix, frais_bps, couts):
+def _achat(prix, jambe, couts):
     a = prix + demi_spread(prix)
-    return a + _frais(a, frais_bps, couts)
+    return a + _frais(a, jambe, couts)
 
 
 def _tirage(cle):
@@ -110,7 +109,7 @@ def simuler_evenement(evt, nom, seuil, couts=None, grille=None):
     complet = ~np.isnan(P).any(axis=1)
     S = np.where(complet, np.nansum(P, axis=1), np.nan)
     n = P.shape[1]
-    frais = [j.get("frais_bps") for j in evt["jambes"]]
+    frais = list(evt["jambes"])
     if nom == "hasard":
         cand = [i for i in range(len(g) - 1) if complet[i] and complet[i + 1]]
         if not cand:
@@ -223,7 +222,7 @@ def analyser(evts, infos, journal=print):
         if s["mises_4pct"]["drawdown_max_pct"] > DD_MAX:
             refus.append(f"pire baisse trop forte ({s['mises_4pct']['drawdown_max_pct']:.0f} %)")
         if s["frais_actuels"]["rend_moyen_pct"] <= 0:
-            refus.append("ne survit pas aux frais taker actuels")
+            refus.append("ne survit pas aux frais taker au taux maximum")
         s["eligible"], s["refus"] = not refus, refus
         if not refus:
             eligibles.append(s)
@@ -261,7 +260,7 @@ def ecrire(r, dossier=SORTIE):
          "## Règle de sélection (fixée avant les résultats)", "", r["regle_selection"], "",
          "## Période jamais vue, coûts déduits", "",
          "| Stratégie | Seuil | Trades | Gagnants | Rendement par trade | t | Somme médiane au signal | "
-         "Mises de 4 % | Pire baisse | Avec frais actuels | Éligible |",
+         "Mises de 4 % | Pire baisse | Avec frais max (0,07) | Éligible |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for s in r["strategies"]:
         o = s["oos"]
@@ -325,7 +324,7 @@ def construire_evenement(brut, jambes_hist):
         pts = jambes_hist.get(m["id"]) or []
         if len(pts) < 24:
             return None
-        jambes.append({"id": m["id"], "frais_bps": m.get("frais_bps"),
+        jambes.append({"id": m["id"], "frais_taux": m.get("frais_taux"), "categorie": m.get("categorie"),
                        "t": np.array([t for t, _ in pts], dtype=float), "p": np.array([x for _, x in pts], dtype=float)})
     cloture = max(m.get("ferme_le") or m.get("echeance") or 0 for m in marches)
     if not cloture:
@@ -407,8 +406,8 @@ def evaluer_paniers(brut, carnets, couts=None):
         a_non = cout_carnet((carnets.get(m["jetons"][1]) or {}).get("asks") or [])
         if a_oui is None or a_non is None:
             return None
-        oui += a_oui + _frais(a_oui, m.get("frais_bps"), couts)
-        non += a_non + _frais(a_non, m.get("frais_bps"), couts)
+        oui += a_oui + _frais(a_oui, m, couts)
+        non += a_non + _frais(a_non, m, couts)
     n = len(marches)
     return {"id": str(brut.get("id")), "titre": str(brut.get("title") or "")[:120], "issues": n,
             "somme_affichee": round(sum(m["prix"][0] for m in marches), 4),
@@ -464,7 +463,7 @@ def synthetique(nb=400, graine=5, biais=0.0, jours=420):
         jambes = []
         for k in range(n):
             p = np.clip(vrais[:, k] * (1 + biais) + rnd.normal(0, 0.004, duree_h), 0.001, 0.999)
-            jambes.append({"id": f"e{e}m{k}", "frais_bps": 0.0, "t": t, "p": np.round(p, 3)})
+            jambes.append({"id": f"e{e}m{k}", "frais_taux": 0.0, "t": t, "p": np.round(p, 3)})
         evts.append({"id": f"e{e}", "titre": f"Événement fictif {e}", "categorie": "autre",
                      "cloture": float(t[-1] + MARGE_FIN_S + 2 * H), "gagnant": gagnant, "jambes": jambes})
     return evts
