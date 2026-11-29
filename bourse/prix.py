@@ -26,22 +26,63 @@ JOURS_QUOTIDIENS = 400
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
 
 
+HOTES = ["query2.finance.yahoo.com", "query1.finance.yahoo.com"]
+DIAG: list[str] = []
+
+
 def yahoo(symbole: str, session: requests.Session | None = None) -> dict:
-    """Historique quotidien : {date: (cours ajusté, cours brut)}, devise."""
+    """Historique quotidien : {date: (cours ajusté, cours brut)}, devise.
+    Échoue vite (une tentative par hôte, 15 s max) : un titre raté garde son ancien historique."""
     s = session or requests
-    url = f"https://query2.finance.yahoo.com/v8/finance/chart/{symbole}"
     params = {"period1": 0, "period2": int(time.time()) + 86400, "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"}
-    derniere = None
-    for essai in range(4):
+    erreurs = []
+    for hote in HOTES:
         try:
-            r = s.get(url, params=params, headers=UA, timeout=30)
+            r = s.get(f"https://{hote}/v8/finance/chart/{symbole}", params=params, headers=UA, timeout=15)
             if r.status_code == 200:
                 return lire_yahoo(r.json())
-            derniere = f"HTTP {r.status_code}"
+            erreurs.append(f"{hote} HTTP {r.status_code} {r.text[:80]!r}")
         except Exception as e:  # réseau, JSON
-            derniere = str(e)[:120]
-        time.sleep(2 + 3 * essai)
-    raise RuntimeError(derniere or "échec")
+            erreurs.append(f"{hote} {str(e)[:100]}")
+        time.sleep(1)
+    if len(DIAG) < 6:
+        DIAG.extend(erreurs)
+    try:
+        return stooq(symbole, s)
+    except Exception as e:
+        erreurs.append(f"stooq {str(e)[:80]}")
+    raise RuntimeError(" | ".join(erreurs))
+
+
+def symbole_stooq(symbole: str) -> tuple[str, str] | None:
+    """Source de secours pour les titres américains et le change (cours non ajustés des dividendes)."""
+    if symbole.endswith("=X"):
+        return symbole[:-2].lower(), symbole[3:6]
+    if "." not in symbole and "-EUR" not in symbole:
+        return symbole.lower() + ".us", "USD"
+    return None
+
+
+def stooq(symbole: str, session=None) -> dict:
+    m = symbole_stooq(symbole)
+    if not m:
+        raise RuntimeError("pas de secours")
+    s = session or requests
+    r = s.get("https://stooq.com/q/d/l/", params={"s": m[0], "i": "d"}, headers=UA, timeout=15)
+    if r.status_code != 200 or not r.text.startswith("Date"):
+        raise RuntimeError(f"HTTP {r.status_code}")
+    serie = {}
+    for ligne in r.text.splitlines()[1:]:
+        c = ligne.split(",")
+        try:
+            v = float(c[4])
+            if v > 0:
+                serie[date.fromisoformat(c[0])] = (v, v)
+        except (ValueError, IndexError):
+            continue
+    if not serie:
+        raise RuntimeError("aucun cours")
+    return {"devise": m[1], "serie": serie}
 
 
 def lire_yahoo(js: dict) -> dict:
@@ -213,6 +254,8 @@ def main(argv=None) -> int:
     (SORTIE / "prix_bourse.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     ok = len(out["titres"])
     print(f"{ok} titres publiés, {len(out['dates'])} dates, échecs : {out['echecs']}")
+    if DIAG:
+        print("diagnostic :", *DIAG, sep="\n  ")
     return 0 if ok >= len(TITRES) // 2 else 1
 
 

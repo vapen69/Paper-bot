@@ -81,3 +81,10 @@ def test_construire_conversion_et_reprise():
 def test_moteur_navigateur():
     r = subprocess.run(["node", str(RACINE / "tests" / "moteur_bourse.test.js")], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_secours_stooq():
+    assert prix.symbole_stooq("AAPL") == ("aapl.us", "USD")
+    assert prix.symbole_stooq("BRK-B") == ("brk-b.us", "USD")
+    assert prix.symbole_stooq("EURUSD=X") == ("eurusd", "USD")
+    assert prix.symbole_stooq("IWDA.AS") is None and prix.symbole_stooq("BTC-EUR") is None
