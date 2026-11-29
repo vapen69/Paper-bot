@@ -64,7 +64,7 @@ const MODELES = [
   {id: "vide", nom: "Vide", desc: "Juste des espèces : tu choisis toi-même quoi acheter.", lignes: {}},
 ];
 /* si un titre n'existait pas encore à la date de départ, on prend le plus proche qui existait */
-const REMPLACANTS = {"IWDA.AS": ["CW8.PA", "SPY"], "CSPX.AS": ["SPY"], "CNDX.AS": ["QQQ"], "SGBS.L": ["4GLD.DE"], "VWCE.DE": ["IWDA.AS", "SPY"], "ESE.PA": ["SPY"], "PUST.PA": ["QQQ"], "CW8.PA": ["IWDA.AS", "SPY"]};
+const REMPLACANTS = {"IWDA.AS": ["VWCE.DE", "CSPX.AS"], "VWCE.DE": ["IWDA.AS", "CSPX.AS"], "IS3N.DE": ["VWCE.DE"]};
 const COULEURS = ["#e9f0ec", "#7cc4ff", "#c9b48a", "#8ea2ff", "#f2a33a", "#3ddc8a", "#9fb3ab"];
 const coteA = (sym, iso) => { const d = M.debutTitre(P, sym); return d && d <= plusJours(iso, 7); };
 function choisirTitre(sym, iso) {
@@ -155,7 +155,7 @@ function rendu() {
 }
 function mentions() {
   const maj = P ? `Cours de clôture du ${dateFr(Object.values(P.titres).map(t => t.date).sort().pop())}, mis à jour chaque soir par GitHub. ` : "";
-  return `<p class="mentions">${esc(maj)}Simulation en argent fictif : aucun ordre réel. Cours en euros, dividendes réinvestis (source Yahoo Finance). Frais simulés comme chez Trade Republic : 1 € par ordre, plans d'épargne gratuits. Les performances passées ne préjugent pas des performances futures.</p>`;
+  return `<p class="mentions">${esc(maj)}Simulation en argent fictif : aucun ordre réel. Cours en euros (taux BCE), dividendes réinvestis, source Tiingo ; les ETF européens sont suivis via le fonds américain qui réplique le même indice. Frais simulés comme chez Trade Republic : 1 € par ordre, plans d'épargne gratuits. Les performances passées ne préjugent pas des performances futures.</p>`;
 }
 function prochaine(pl) {
   const auj = aujourdHui(); let [a, m] = auj.split("-").map(Number); m -= 1;

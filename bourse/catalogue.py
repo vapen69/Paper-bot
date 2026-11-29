@@ -1,57 +1,54 @@
-"""Ce qu'on peut acheter dans le simulateur. Symboles Yahoo Finance.
-Les ETF « Acc » capitalisent : le cours inclut déjà les dividendes. Pour les autres,
-on utilise le cours ajusté (dividendes réinvestis), converti en euros.
+"""Ce qu'on peut acheter dans le simulateur.
+
+Yahoo Finance et Stooq refusent les requêtes venant des serveurs GitHub : les cours viennent de Tiingo
+(clé gratuite, secret TIINGO_API_KEY), qui couvre les titres cotés aux États-Unis.
+Les ETF européens de Corentin (Trade Republic) sont donc suivis par un fonds américain qui réplique
+le même indice ; l'écart vient surtout des frais de gestion et de la fiscalité des dividendes (quelques
+dixièmes de point par an). Cours ajustés (dividendes réinvestis), convertis en euros au taux de la BCE.
+
+Chaque ligne : (identifiant, nom affiché, type, sigle du logo, note, source)
+source = "action:TICKER" (Tiingo, cotation américaine) ou "crypto:paire" (Tiingo crypto, en dollars).
 Pour ajouter un titre : une ligne ici, puis relancer le workflow « Prix bourse »."""
 
-# (symbole, nom affiché, type, sigle du logo, note)
 TITRES = [
     # ETF que Corentin a sur Trade Republic
-    ("IWDA.AS", "Core MSCI World USD (Acc)", "ETF", "MSCI", "iShares, environ 1 400 entreprises de 23 pays développés"),
-    ("CNDX.AS", "NASDAQ100 USD (Acc)", "ETF", "NAS", "iShares, les 100 plus grosses valeurs tech du Nasdaq"),
-    ("CSPX.AS", "Core S&P 500 USD (Acc)", "ETF", "SP", "iShares, les 500 plus grosses entreprises américaines"),
-    ("SGBS.L", "Physical Swiss Gold", "Or", "OR", "WisdomTree, or physique stocké en Suisse"),
+    ("IWDA.AS", "Core MSCI World USD (Acc)", "ETF", "MSCI", "iShares, 1 400 entreprises de 23 pays développés. Cours suivi via URTH (même indice MSCI World)", "action:URTH"),
+    ("CNDX.AS", "NASDAQ100 USD (Acc)", "ETF", "NAS", "Les 100 plus grosses valeurs non financières du Nasdaq. Cours suivi via QQQ (même indice)", "action:QQQ"),
+    ("CSPX.AS", "Core S&P 500 USD (Acc)", "ETF", "SP", "Les 500 plus grosses entreprises américaines. Cours suivi via IVV (même indice)", "action:IVV"),
+    ("SGBS.L", "Physical Swiss Gold", "Or", "OR", "Or physique. Cours suivi via GLD (or physique)", "action:GLD"),
     # autres ETF courants
-    ("VWCE.DE", "FTSE All-World (Acc)", "ETF", "ALL", "Vanguard, monde entier y compris émergents"),
-    ("CW8.PA", "MSCI World (PEA)", "ETF", "PEA", "Amundi, éligible PEA"),
-    ("ESE.PA", "S&P 500 (PEA)", "ETF", "PEA", "BNP Paribas, éligible PEA"),
-    ("PUST.PA", "Nasdaq-100 (PEA)", "ETF", "PEA", "Amundi, éligible PEA"),
-    ("IS3N.DE", "Core MSCI EM IMI (Acc)", "ETF", "EM", "iShares, marchés émergents"),
-    ("MEUD.PA", "Stoxx Europe 600", "ETF", "EU", "Amundi, 600 entreprises européennes"),
-    ("C40.PA", "CAC 40", "ETF", "CAC", "Amundi, les 40 plus grosses valeurs françaises"),
-    ("IUSN.DE", "MSCI World Small Cap (Acc)", "ETF", "SMC", "iShares, petites entreprises des pays développés"),
-    ("VVSM.DE", "Semiconductor (Acc)", "ETF", "SEMI", "VanEck, fabricants de puces"),
-    ("EUNA.DE", "Core Global Aggregate Bond (EUR Hedged)", "Obligations", "OBL", "iShares, obligations du monde entier"),
-    ("4GLD.DE", "Xetra-Gold", "Or", "OR", "Or physique, coté en euros depuis 2007"),
-    # longs historiques (fonds américains) pour simuler loin dans le passé
-    ("SPY", "S&P 500 (historique long)", "ETF", "SPY", "SPDR, coté depuis 1993, utile pour remonter loin"),
-    ("QQQ", "Nasdaq-100 (historique long)", "ETF", "QQQ", "Invesco, coté depuis 1999"),
-    # actions
-    ("AAPL", "Apple", "Action", "AAPL", ""),
-    ("MSFT", "Microsoft", "Action", "MSFT", ""),
-    ("NVDA", "Nvidia", "Action", "NVDA", ""),
-    ("AMZN", "Amazon", "Action", "AMZN", ""),
-    ("GOOGL", "Alphabet (Google)", "Action", "GOOG", ""),
-    ("META", "Meta", "Action", "META", ""),
-    ("TSLA", "Tesla", "Action", "TSLA", ""),
-    ("NFLX", "Netflix", "Action", "NFLX", ""),
-    ("PLTR", "Palantir", "Action", "PLTR", ""),
-    ("BRK-B", "Berkshire Hathaway", "Action", "BRK", ""),
-    ("MC.PA", "LVMH", "Action", "LVMH", ""),
-    ("RMS.PA", "Hermès", "Action", "RMS", ""),
-    ("OR.PA", "L'Oréal", "Action", "OR", ""),
-    ("TTE.PA", "TotalEnergies", "Action", "TTE", ""),
-    ("AI.PA", "Air Liquide", "Action", "AI", ""),
-    ("AIR.PA", "Airbus", "Action", "AIR", ""),
-    ("SU.PA", "Schneider Electric", "Action", "SU", ""),
-    ("SAN.PA", "Sanofi", "Action", "SAN", ""),
-    ("BNP.PA", "BNP Paribas", "Action", "BNP", ""),
-    ("ASML.AS", "ASML", "Action", "ASML", ""),
-    ("SAP.DE", "SAP", "Action", "SAP", ""),
-    ("NOVO-B.CO", "Novo Nordisk", "Action", "NOVO", ""),
+    ("VWCE.DE", "FTSE All-World (Acc)", "ETF", "ALL", "Monde entier, émergents compris. Cours suivi via VT (même indice)", "action:VT"),
+    ("IS3N.DE", "MSCI Emerging Markets", "ETF", "EM", "Marchés émergents. Cours suivi via EEM (même indice)", "action:EEM"),
+    ("MEUD.PA", "Europe (actions)", "ETF", "EU", "Grandes entreprises européennes. Cours suivi via VGK (FTSE Developed Europe)", "action:VGK"),
+    ("C40.PA", "France (actions)", "ETF", "FR", "Grandes entreprises françaises. Cours suivi via EWQ (MSCI France)", "action:EWQ"),
+    ("VVSM.DE", "Semi-conducteurs", "ETF", "SEMI", "Fabricants de puces. Cours suivi via SMH (même gestionnaire, VanEck)", "action:SMH"),
+    ("WSML.L", "MSCI World Small Cap", "ETF", "SMC", "Petites entreprises. Cours suivi via VSS (hors États-Unis) faute d'équivalent exact", "action:VSS"),
+    ("EUNA.DE", "Obligations (agrégat)", "Obligations", "OBL", "Obligations d'État et d'entreprises. Cours suivi via AGG (obligations américaines)", "action:AGG"),
+    # actions américaines
+    ("AAPL", "Apple", "Action", "AAPL", "", "action:AAPL"),
+    ("MSFT", "Microsoft", "Action", "MSFT", "", "action:MSFT"),
+    ("NVDA", "Nvidia", "Action", "NVDA", "", "action:NVDA"),
+    ("AMZN", "Amazon", "Action", "AMZN", "", "action:AMZN"),
+    ("GOOGL", "Alphabet (Google)", "Action", "GOOG", "", "action:GOOGL"),
+    ("META", "Meta", "Action", "META", "", "action:META"),
+    ("TSLA", "Tesla", "Action", "TSLA", "", "action:TSLA"),
+    ("NFLX", "Netflix", "Action", "NFLX", "", "action:NFLX"),
+    ("PLTR", "Palantir", "Action", "PLTR", "", "action:PLTR"),
+    ("BRK-B", "Berkshire Hathaway", "Action", "BRK", "", "action:BRK-B"),
+    # actions européennes, via leur cotation américaine (ADR)
+    ("ASML", "ASML", "Action", "ASML", "Cotation américaine", "action:ASML"),
+    ("SAP", "SAP", "Action", "SAP", "Cotation américaine", "action:SAP"),
+    ("TTE", "TotalEnergies", "Action", "TTE", "Cotation américaine", "action:TTE"),
+    ("SNY", "Sanofi", "Action", "SAN", "Cotation américaine (ADR, 0,5 action par titre)", "action:SNY"),
+    ("NVO", "Novo Nordisk", "Action", "NOVO", "Cotation américaine (ADR)", "action:NVO"),
+    ("LVMUY", "LVMH", "Action", "LVMH", "Cotation américaine (ADR, 0,2 action par titre)", "action:LVMUY"),
+    ("HESAY", "Hermès", "Action", "RMS", "Cotation américaine (ADR, 0,1 action par titre)", "action:HESAY"),
+    ("LRLCY", "L'Oréal", "Action", "OR", "Cotation américaine (ADR, 0,2 action par titre)", "action:LRLCY"),
+    ("EADSY", "Airbus", "Action", "AIR", "Cotation américaine (ADR, 0,25 action par titre)", "action:EADSY"),
     # crypto
-    ("BTC-EUR", "Bitcoin", "Crypto", "₿", ""),
-    ("ETH-EUR", "Ethereum", "Crypto", "Ξ", ""),
+    ("BTC-EUR", "Bitcoin", "Crypto", "₿", "", "crypto:btcusd"),
+    ("ETH-EUR", "Ethereum", "Crypto", "Ξ", "", "crypto:ethusd"),
 ]
 
 # référence « tout sur un ETF Monde » : le premier qui a un cours à la date voulue
-REFERENCES = ["IWDA.AS", "CW8.PA", "SPY"]
+REFERENCES = ["IWDA.AS", "VWCE.DE", "CSPX.AS"]

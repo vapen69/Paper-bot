@@ -2,6 +2,7 @@ name: Prix bourse
 
 # Historique des cours (ETF, actions, or, crypto) pour le simulateur de portefeuilles (docs/bourse.html).
 # Publié sur la branche data-bourse. Aucun ordre réel : uniquement des cours publics.
+# Source : Tiingo (secret TIINGO_API_KEY, compte gratuit, 50 requêtes par heure) et taux de change de la BCE.
 on:
   workflow_dispatch:
   push:
@@ -29,9 +30,11 @@ jobs:
           python-version: "3.12"
       - run: pip install requests pytest
       - run: python -m pytest -q tests/test_bourse.py
-      - name: Ancienne version (gardée pour un titre si Yahoo ne répond pas)
+      - name: Ancienne version (gardée pour un titre si la source ne répond pas)
         run: curl -sfL "https://raw.githubusercontent.com/${{ github.repository }}/data-bourse/prix_bourse.json" -o /tmp/precedent.json || true
       - name: Cours
+        env:
+          TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
         run: python -m bourse.prix --precedent /tmp/precedent.json
       - name: Publier sur la branche data-bourse
         run: |

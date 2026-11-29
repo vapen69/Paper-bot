@@ -1,4 +1,4 @@
-"""Récupère l'historique des cours (Yahoo Finance), le convertit en euros et l'écrit dans
+"""Récupère l'historique des cours (Tiingo, clé gratuite TIINGO_API_KEY), le convertit en euros (taux BCE) et l'écrit dans
 bourse_out/prix_bourse.json, lu par le simulateur (docs/bourse.html).
 
 Grille de dates commune à tous les titres :
@@ -8,7 +8,10 @@ Usage : python -m bourse.prix [--precedent ancien_prix_bourse.json]"""
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
+import os
 import math
 import sys
 import time
@@ -23,88 +26,89 @@ from .catalogue import REFERENCES, TITRES
 SORTIE = Path("bourse_out")
 DEBUT_GRILLE = date(2000, 1, 7)  # un vendredi
 JOURS_QUOTIDIENS = 400
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
 
 
-HOTES = ["query2.finance.yahoo.com", "query1.finance.yahoo.com"]
-DIAG: list[str] = []
+TIINGO = "https://api.tiingo.com"
+BCE = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A"
 
 
-def yahoo(symbole: str, session: requests.Session | None = None) -> dict:
-    """Historique quotidien : {date: (cours ajusté, cours brut)}, devise.
-    Échoue vite (une tentative par hôte, 15 s max) : un titre raté garde son ancien historique."""
+def _jour(texte: str) -> date:
+    return date.fromisoformat(texte[:10])
+
+
+def tiingo_action(ticker: str, cle: str, session=None) -> dict:
+    """Clôtures quotidiennes d'un titre coté aux États-Unis : (ajustée des dividendes, brute), en dollars."""
     s = session or requests
-    params = {"period1": 0, "period2": int(time.time()) + 86400, "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"}
-    erreurs = []
-    for hote in HOTES:
-        try:
-            r = s.get(f"https://{hote}/v8/finance/chart/{symbole}", params=params, headers=UA, timeout=15)
-            if r.status_code == 200:
-                return lire_yahoo(r.json())
-            erreurs.append(f"{hote} HTTP {r.status_code} {r.text[:80]!r}")
-        except Exception as e:  # réseau, JSON
-            erreurs.append(f"{hote} {str(e)[:100]}")
-        time.sleep(1)
-    if len(DIAG) < 6:
-        DIAG.extend(erreurs)
-    try:
-        return stooq(symbole, s)
-    except Exception as e:
-        erreurs.append(f"stooq {str(e)[:80]}")
-    raise RuntimeError(" | ".join(erreurs))
+    r = s.get(f"{TIINGO}/tiingo/daily/{ticker}/prices", params={"startDate": "1999-01-01"},
+              headers={"Authorization": f"Token {cle}", "Content-Type": "application/json"}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"Tiingo HTTP {r.status_code} {r.text[:100]!r}")
+    return lire_tiingo_action(r.json())
 
 
-def symbole_stooq(symbole: str) -> tuple[str, str] | None:
-    """Source de secours pour les titres américains et le change (cours non ajustés des dividendes)."""
-    if symbole.endswith("=X"):
-        return symbole[:-2].lower(), symbole[3:6]
-    if "." not in symbole and "-EUR" not in symbole:
-        return symbole.lower() + ".us", "USD"
-    return None
-
-
-def stooq(symbole: str, session=None) -> dict:
-    m = symbole_stooq(symbole)
-    if not m:
-        raise RuntimeError("pas de secours")
-    s = session or requests
-    r = s.get("https://stooq.com/q/d/l/", params={"s": m[0], "i": "d"}, headers=UA, timeout=15)
-    if r.status_code != 200 or not r.text.startswith("Date"):
-        raise RuntimeError(f"HTTP {r.status_code} {r.text[:120]!r}")
+def lire_tiingo_action(js) -> dict:
     serie = {}
-    for ligne in r.text.splitlines()[1:]:
-        c = ligne.split(",")
+    for x in js if isinstance(js, list) else []:
+        a, c = x.get("adjClose"), x.get("close")
+        if a and c and a > 0 and c > 0:
+            serie[_jour(x["date"])] = (float(a), float(c))
+    if not serie:
+        raise RuntimeError("aucun cours")
+    return {"devise": "USD", "serie": serie}
+
+
+def tiingo_crypto(paire: str, cle: str, session=None) -> dict:
+    s = session or requests
+    r = s.get(f"{TIINGO}/tiingo/crypto/prices", params={"tickers": paire, "startDate": "2014-01-01", "resampleFreq": "1day"},
+              headers={"Authorization": f"Token {cle}", "Content-Type": "application/json"}, timeout=60)
+    if r.status_code != 200:
+        raise RuntimeError(f"Tiingo crypto HTTP {r.status_code} {r.text[:100]!r}")
+    return lire_tiingo_crypto(r.json())
+
+
+def lire_tiingo_crypto(js) -> dict:
+    serie = {}
+    for bloc in js if isinstance(js, list) else []:
+        for x in bloc.get("priceData") or []:
+            c = x.get("close")
+            if c and c > 0:
+                serie[_jour(x["date"])] = (float(c), float(c))
+    if not serie:
+        raise RuntimeError("aucun cours")
+    return {"devise": "USD", "serie": serie}
+
+
+def change_bce(session=None) -> dict:
+    """Taux de référence officiel de la BCE : dollars pour 1 euro, depuis 1999 (sans clé)."""
+    s = session or requests
+    r = s.get(BCE, params={"format": "csvdata", "startPeriod": "1999-01-01"}, timeout=60)
+    if r.status_code != 200:
+        raise RuntimeError(f"BCE HTTP {r.status_code}")
+    return lire_bce(r.text)
+
+
+def lire_bce(texte: str) -> dict:
+    lignes = list(csv.DictReader(io.StringIO(texte)))
+    out = {}
+    for l in lignes:
         try:
-            v = float(c[4])
+            v = float(l.get("OBS_VALUE") or "")
             if v > 0:
-                serie[date.fromisoformat(c[0])] = (v, v)
-        except (ValueError, IndexError):
+                out[date.fromisoformat(l["TIME_PERIOD"])] = v
+        except (ValueError, KeyError):
             continue
-    if not serie:
-        raise RuntimeError("aucun cours")
-    return {"devise": m[1], "serie": serie}
+    if not out:
+        raise RuntimeError("BCE : aucun taux")
+    return out
 
 
-def lire_yahoo(js: dict) -> dict:
-    res = (js.get("chart") or {}).get("result") or []
-    if not res:
-        raise RuntimeError("réponse vide")
-    r = res[0]
-    meta = r.get("meta") or {}
-    ts = r.get("timestamp") or []
-    q = ((r.get("indicators") or {}).get("quote") or [{}])[0]
-    adj = ((r.get("indicators") or {}).get("adjclose") or [{}])[0].get("adjclose") or q.get("close") or []
-    brut = q.get("close") or adj
-    decalage = int(meta.get("gmtoffset") or 0)
-    serie = {}
-    for t, a, c in zip(ts, adj, brut):
-        if a is None or c is None or not (a > 0) or not (c > 0):
-            continue
-        d = datetime.fromtimestamp(t + decalage, tz=timezone.utc).date()
-        serie[d] = (float(a), float(c))
-    if not serie:
-        raise RuntimeError("aucun cours")
-    return {"devise": meta.get("currency") or "EUR", "serie": serie}
+def change_tiingo(cle: str, session=None) -> dict:
+    s = session or requests
+    r = s.get(f"{TIINGO}/tiingo/fx/eurusd/prices", params={"startDate": "1999-01-01", "resampleFreq": "1day"},
+              headers={"Authorization": f"Token {cle}"}, timeout=60)
+    if r.status_code != 200:
+        raise RuntimeError(f"Tiingo fx HTTP {r.status_code}")
+    return {_jour(x["date"]): float(x["close"]) for x in r.json() if x.get("close")}
 
 
 def grille(aujourd_hui: date) -> list[date]:
@@ -178,7 +182,7 @@ def construire(historiques: dict, change_brut: dict, aujourd_hui: date, preceden
     derniere = max((max(s) for s in en_eur.values()), default=aujourd_hui)
     dates = grille(min(aujourd_hui, derniere) if en_eur else aujourd_hui)
     titres = {}
-    for sym, nom, typ, sigle, note in TITRES:
+    for sym, nom, typ, sigle, note, _source in TITRES:
         s = en_eur.get(sym)
         if not s:
             ancien = (precedent or {}).get("titres", {}).get(sym)
@@ -212,7 +216,7 @@ def construire(historiques: dict, change_brut: dict, aujourd_hui: date, preceden
         }
     return {
         "maj": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-        "source": "Yahoo Finance, cours de clôture ajustés (dividendes réinvestis), convertis en euros",
+        "source": "Tiingo (clôtures ajustées, dividendes réinvestis), converties en euros au taux de la BCE",
         "dates": [d.isoformat() for d in dates],
         "titres": titres,
         "references": [r for r in REFERENCES if r in titres],
@@ -224,6 +228,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--precedent", type=Path)
     a = ap.parse_args(argv)
+    cle = os.environ.get("TIINGO_API_KEY", "").strip()
+    if not cle:
+        print("Clé manquante : ajoute le secret TIINGO_API_KEY (compte gratuit sur tiingo.com).")
+        return 1
     precedent = None
     if a.precedent and a.precedent.exists():
         try:
@@ -232,30 +240,30 @@ def main(argv=None) -> int:
             precedent = None
     session = requests.Session()
     historiques = {}
-    for sym, *_ in TITRES:
+    for sym, _nom, _typ, _sig, _note, source in TITRES:
+        genre, ticker = source.split(":", 1)
         try:
-            historiques[sym] = yahoo(sym, session)
-            print(f"{sym:10s} {historiques[sym]['devise']:4s} {len(historiques[sym]['serie'])} jours", flush=True)
+            historiques[sym] = (tiingo_crypto if genre == "crypto" else tiingo_action)(ticker, cle, session)
+            print(f"{sym:9s} {ticker:7s} {len(historiques[sym]['serie'])} jours", flush=True)
         except Exception as e:
             historiques[sym] = e
-            print(f"{sym:10s} ÉCHEC {e}", flush=True)
-        time.sleep(0.4)
-    devises = {h["devise"] for h in historiques.values() if isinstance(h, dict)}
-    devises = {"GBP" if d in ("GBp", "GBX") else d for d in devises} - {"EUR"}
+            print(f"{sym:9s} {ticker:7s} ÉCHEC {str(e)[:160]}", flush=True)
+        time.sleep(0.3)
     change = {}
-    for dev in sorted(devises):
+    try:
+        change["USD"] = change_bce(session)
+        print(f"change BCE : {len(change['USD'])} jours")
+    except Exception as e:
+        print(f"change BCE ÉCHEC {e}, essai Tiingo")
         try:
-            fx = yahoo(f"EUR{dev}=X", session)
-            change[dev] = {d: c for d, (a, c) in fx["serie"].items()}
-        except Exception as e:
-            print(f"change EUR{dev} ÉCHEC {e}", flush=True)
+            change["USD"] = change_tiingo(cle, session)
+        except Exception as e2:
+            print(f"change Tiingo ÉCHEC {e2}")
     out = construire(historiques, change, datetime.now(timezone.utc).date(), precedent)
     SORTIE.mkdir(exist_ok=True)
     (SORTIE / "prix_bourse.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     ok = len(out["titres"])
     print(f"{ok} titres publiés, {len(out['dates'])} dates, échecs : {out['echecs']}")
-    if DIAG:
-        print("diagnostic :", *DIAG, sep="\n  ")
     return 0 if ok >= len(TITRES) // 2 else 1
 
 
