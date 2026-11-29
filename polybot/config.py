@@ -42,12 +42,14 @@ PARAMS_DEFAUT = {
     "contre_mouvement": {"ecart": 0.10, "fenetre_h": 6, "sortie_h": 24},
 }
 
-# Choix manuel (25 nov. 2026, décidé avec l'utilisateur) : la recherche a montré que favori_echeance PERD
-# hors échantillon (-8,4 % par trade). On teste donc en direct la seule stratégie positive hors échantillon,
-# contre_mouvement (+15,5 % par trade, t = 2,04), qui reste NON validée (t < 2,5, pire baisse 64 %) : mises réduites.
-# Les paramètres sont repris de la recherche à chaque mise à jour (parametres_retenus). Mettre None pour revenir
-# au choix automatique de la recherche.
-STRATEGIE_FORCEE = "contre_mouvement"
+# Historique : du 25 au 29 nov. 2026, contre_mouvement a été forcé en direct alors qu'il n'était pas validé
+# (6 gagnants sur 19, -19,28 $, coupe-circuit à -20 %). Décision du 29/11/2026 avec l'utilisateur : on ne force plus
+# rien. Mettre un nom ici ne sert qu'à un test manuel explicite ; None = on suit la recherche.
+STRATEGIE_FORCEE = None
+
+# Tant que la recherche n'a validé aucune stratégie, le bot reste en OBSERVATION : il scanne et montre ce qu'il
+# aurait fait, mais ne mise rien (pas même les « baleines »). True = ancien comportement (mises réduites à 4 %).
+MISER_SI_NON_VALIDEE = False
 
 # ---------- taille des positions ----------
 PART_PAR_MARCHE = 0.06          # 6 % de la valeur par marché quand la stratégie est validée par la recherche
@@ -78,11 +80,19 @@ PART_MAX_CATEGORIE = 0.35       # 35 % de la valeur au maximum par catégorie (s
 POSITIONS_MAX_PAR_EVENEMENT = 2 # évite 15 paris corrélés sur le même événement
 
 # ---------- coûts ----------
-# Frais taker : Gamma expose takerBaseFee en points de base (1000 observé sur des marchés actifs). On ne suppose
-# donc PAS zéro. Modèle prudent : frais = (takerBaseFee / 10000) x min(prix, 1 - prix) x nombre de parts,
-# payés à l'achat comme à la vente. Aucun frais au règlement d'un marché résolu (hypothèse).
-# Si le champ est absent du marché, on applique l'hypothèse ci-dessous. À VÉRIFIER sur la documentation réelle.
-FRAIS_BPS_SI_ABSENT = 1000.0
+# Frais taker, d'après la documentation officielle (docs.polymarket.com/trading/fees, vérifiée le 29/11/2026) :
+#     frais = C x feeRate x p x (1 - p)      C = nombre de parts, p = prix de la part, en USDC
+# Les makers ne paient jamais ; aucun frais au règlement d'un marché résolu (hypothèse, la doc n'en parle pas).
+# Gamma expose le taux par marché : feesEnabled (bool) et feeSchedule {rate, exponent, takerOnly, rebateRate},
+# rate étant une fraction (0.05 = 5 %), exponent s'appliquant au terme de prix (1 dans la doc).
+# L'ancien modèle (takerBaseFee / 10000 x min(p, 1 - p) x C, avec 1000) surestimait les frais d'environ 4 à 10 fois.
+# Si le marché n'expose pas son taux, on prend le plus haut taux officiel de sa catégorie (barèmes avant et après
+# le changement du 20/11/2026), par prudence.
+FRAIS_TAUX_PAR_CATEGORIE = {
+    "crypto": 0.07, "sport": 0.05, "politique": 0.05, "economie": 0.05, "culture": 0.05, "meteo_science": 0.05,
+}
+FRAIS_TAUX_SI_INCONNU = 0.05    # autres catégories (Other / General : 0,05)
+FRAIS_TAUX_MAX = 0.07           # plus haut taux officiel, utilisé pour le test de résistance de la recherche
 
 # ---------- historique gardé dans state_poly.json ----------
 MAX_POINTS_COURBE = 6000

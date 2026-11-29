@@ -34,6 +34,7 @@ h1 em{font-style:normal;color:var(--mute);font-weight:500}
 .pill.actif{background:rgba(61,220,138,.14);color:var(--up)}
 .pill.actif::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;animation:p 1.6s infinite}
 .pill.pause{background:rgba(201,180,138,.15);color:var(--ref)}
+.pill.observation{background:rgba(124,196,255,.14);color:#7cc4ff}
 .pill.coupe-circuit{background:rgba(255,107,94,.14);color:var(--down)}
 
 /* valeur en grand */

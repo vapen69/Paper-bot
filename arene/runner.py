@@ -234,20 +234,20 @@ class Arene:
             p0 = ask if cote == 0 else 1 - ask
             if signal(d["regle"], d["params"], [time.time()], [p0], m["echeance"], self.infos_marche(m)) != cote:
                 return "prix réel hors de la fourchette"
-        frais_u = execution.frais_taker(1.0, ask, m["frais_bps"])
+        frais_u = execution.frais_taker(1.0, ask, api.taux_frais(m), m.get("frais_exposant", 1.0))
         plancher = m["parts_min"] * (ask + frais_u) * 1.03
         if plancher > mise:
             v = c["pf"].valeur()
             if plancher > 2 * mise or plancher > c["pf"].cash - C.RESERVE_CASH * v:
                 return "mise trop petite pour le minimum de parts"
             mise = plancher
-        execu = execution.acheter_carnet(carnet["asks"], mise, plafond, m["frais_bps"])
+        execu = execution.acheter_carnet(carnet["asks"], mise, plafond, api.taux_frais(m), m.get("frais_exposant", 1.0))
         if execu is None or execu["parts"] < m["parts_min"] or \
                 execu["cout"] + execu["frais"] < pconf.REMPLISSAGE_MIN * mise:
             return "carnet trop mince"
         infos = {"marche_id": m["id"], "condition_id": m["condition_id"], "question": m["question"],
                  "issue": m["issues"][cote], "index": cote, "url": m["url"], "strategie": d["id"],
-                 "categorie": m["categorie"], "evenement": m["evenement"], "frais_bps": m["frais_bps"],
+                 "categorie": m["categorie"], "evenement": m["evenement"], "frais_taux": api.taux_frais(m), "frais_exposant": m.get("frais_exposant", 1.0),
                  "echeance": api.iso(m["echeance"]) if m["echeance"] else None,
                  "sortie_le": time.time() + sortie_h * 3600 if sortie_h else None}
         if not c["pf"].acheter(jeton, execu, infos, maintenant(), raison):
@@ -433,7 +433,7 @@ class Arene:
     def vendre(self, c, jeton, raison):
         p = c["pf"].positions[jeton]
         carnet = self.lire_carnet(jeton, frais=True) or {"bids": []}
-        execu = execution.vendre_carnet(carnet["bids"], p["parts"], 0.0, p.get("frais_bps"))
+        execu = execution.vendre_carnet(carnet["bids"], p["parts"], 0.0, api.taux_frais(p), p.get("frais_exposant", 1.0))
         if execu is None:
             return False
         marche_id, question = p["marche_id"], p["question"]
@@ -514,7 +514,7 @@ class Arene:
                              "Aucune stratégie ne passe dans le bot en direct sans réussir la règle de recherche "
                              "fixée à l'avance (t >= 2,5, pire baisse <= 25 %, survit aux frais, bat le hasard).",
             "parametres": {"part_par_marche": C.PART_PAR_MARCHE, "positions_max": C.POSITIONS_MAX,
-                           "reserve_cash": C.RESERVE_CASH, "frais_bps_si_absent": pconf.FRAIS_BPS_SI_ABSENT},
+                           "reserve_cash": C.RESERVE_CASH, "frais_taux_si_inconnu": pconf.FRAIS_TAUX_SI_INCONNU},
             "concurrents": concurrents,
             "derniers_trades": [{**{k: t.get(k) for k in ("t", "sens", "question", "issue", "prix", "montant", "pnl",
                                                          "url")}, "strategie": d["id"], "nom": d["nom"],
