@@ -87,7 +87,8 @@ h1 em{font-style:normal;color:var(--mute);font-weight:500}
 @keyframes monte{from{transform:translateY(12px);opacity:.4}}
 
 /* courbe */
-.fig{position:relative;height:240px;touch-action:pan-y}
+.fig{position:relative;height:240px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* le doigt sur une courbe la parcourt sans faire défiler la page (demandé par Corentin) */
 .fig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .trace{stroke-dasharray:var(--len);stroke-dashoffset:0}
 .trace.dessine{animation:trace 1.5s var(--smooth) both}

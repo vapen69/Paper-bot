@@ -135,6 +135,76 @@ function gainPeriode(serie, depuisIso) {
   return {gain, pct: base > 0 ? gain / base * 100 : 0, pts};
 }
 
-const moteur = {indice, prixA, debutTitre, echeancesPlan, tri, simule, gainPeriode, jourIso};
+
+/* ---------- prévision ----------
+   Hypothèses prudentes : le rendement moyen de chaque titre vient de son historique, mais ramené vers
+   une valeur de long terme par type (un titre qui a fait +60 %/an ne le refera pas forcément) ;
+   la volatilité, elle, vient de l'historique réel du mélange (corrélations comprises).
+   Puis 1 000 trajectoires mensuelles tirées au hasard (graine fixe : même résultat à chaque affichage). */
+const LONG_TERME = {ETF: 0.07, Action: 0.08, Or: 0.04, Obligations: 0.03, Crypto: 0.10};
+const ECART_MAX = 0.02;
+
+function mensuels(P, sym) {
+  const t = P.titres[sym]; if (!t) return [];
+  const out = []; let dernier = "";
+  for (let k = 0; k < t.v.length; k++) {
+    const d = P.dates[t.debut + k], mois = d.slice(0, 7);
+    if (mois !== dernier) { out.push({mois, v: t.v[k]}); dernier = mois; }
+  }
+  return out;
+}
+function rendementTitre(P, sym) {
+  const t = P.titres[sym], m = mensuels(P, sym);
+  const prior = LONG_TERME[t?.type] ?? 0.06;
+  if (m.length < 25) return prior;
+  const ans = (m.length - 1) / 12, cagr = Math.pow(m[m.length - 1].v / m[0].v, 1 / ans) - 1;
+  const poidsHist = Math.min(1, ans / 20);          // plus l'historique est long, plus on lui fait confiance
+  const brut = poidsHist * cagr + (1 - poidsHist) * prior;
+  return Math.max(prior - ECART_MAX, Math.min(prior + ECART_MAX, brut));
+}
+/* poids : {sym: part} (somme 1) -> {mu, sigma} annuels */
+function statsMelange(P, poids) {
+  const syms = Object.keys(poids).filter(s => poids[s] > 0 && P.titres[s]);
+  if (!syms.length) return {mu: 0, sigma: 0};
+  const mu = syms.reduce((a, s) => a + poids[s] * rendementTitre(P, s), 0);
+  const series = syms.map(s => { const m = mensuels(P, s), o = {}; for (let k = 1; k < m.length; k++) o[m[k].mois] = m[k].v / m[k - 1].v - 1; return o; });
+  const mois = Object.keys(series[0]).filter(mo => series.every(o => o[mo] !== undefined)).slice(-240);
+  let sigma;
+  if (mois.length >= 36) {
+    const r = mois.map(mo => syms.reduce((a, s, i) => a + poids[s] * series[i][mo], 0));
+    const moy = r.reduce((a, x) => a + x, 0) / r.length;
+    sigma = Math.sqrt(r.reduce((a, x) => a + (x - moy) ** 2, 0) / (r.length - 1) * 12);
+  } else {
+    // historique commun trop court : volatilités individuelles, corrélation supposée de 0,7
+    const vols = syms.map((s, i) => { const v = Object.values(series[i]); const m = v.reduce((a, x) => a + x, 0) / v.length;
+      return Math.sqrt(v.reduce((a, x) => a + (x - m) ** 2, 0) / Math.max(1, v.length - 1) * 12); });
+    let var2 = 0; syms.forEach((a, i) => syms.forEach((b, j) => { var2 += poids[a] * poids[b] * vols[i] * vols[j] * (i === j ? 1 : 0.7); }));
+    sigma = Math.sqrt(var2);
+  }
+  return {mu, sigma};
+}
+function graine(n) { return () => { n |= 0; n = n + 0x6D2B79F5 | 0; let t = Math.imul(n ^ n >>> 15, 1 | n); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const quantile = (tri, q) => { const i = (tri.length - 1) * q, a = Math.floor(i), b = Math.ceil(i); return tri[a] + (tri[b] - tri[a]) * (i - a); };
+/* existant : {valeur, mu, sigma} ; versements : {mensuel, mu, sigma} ; especes restent à 0 %.
+   Renvoie un point par an : {an, bas (10 %), median, haut (90 %), verse (argent ajouté depuis aujourd'hui)} */
+function prevision(o) {
+  const ans = o.ans || 30, n = o.chemins || 1000, alea = graine(o.graine || 7);
+  const pas = st => ({m: Math.log(1 + st.mu) / 12, s: st.sigma / Math.sqrt(12)});
+  const a = pas(o.existant), b = pas(o.versements);
+  const par = Array.from({length: ans + 1}, () => []);
+  for (let c = 0; c < n; c++) {
+    let x = o.existant.valeur, y = 0;
+    par[0].push(x + o.especes);
+    for (let mo = 1; mo <= ans * 12; mo++) {
+      const u = Math.max(1e-12, alea()), v = alea(), z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+      x *= Math.exp(a.m + a.s * z); y = (y + o.versements.mensuel) * Math.exp(b.m + b.s * z);
+      if (mo % 12 === 0) par[mo / 12].push(x + y + o.especes);
+    }
+  }
+  return par.map((vals, an) => { vals.sort((p, q) => p - q);
+    return {an, bas: quantile(vals, 0.1), median: quantile(vals, 0.5), haut: quantile(vals, 0.9), verse: o.versements.mensuel * 12 * an}; });
+}
+
+const moteur = {rendementTitre, statsMelange, prevision, LONG_TERME, indice, prixA, debutTitre, echeancesPlan, tri, simule, gainPeriode, jourIso};
 if (typeof module === "object" && module.exports) module.exports = moteur; else racine.BourseMoteur = moteur;
 })(typeof window !== "undefined" ? window : globalThis);

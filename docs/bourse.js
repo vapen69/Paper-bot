@@ -44,7 +44,7 @@ const ICO = {
 /* ---------- état ---------- */
 let P = null, erreurPrix = "";
 let D = charge();
-const UI = {per: "max", mode: "achat", compare: false, toutHisto: false};
+const UI = {per: "max", mode: "achat", compare: false, toutHisto: false, pvAns: 10, pvMensuel: null, pvPf: null};
 function charge() {
   try { const d = JSON.parse(localStorage.getItem(CLE) || "null"); if (d && Array.isArray(d.portefeuilles)) return d; } catch (e) {}
   return {portefeuilles: [], actif: null};
@@ -127,6 +127,7 @@ function rendu() {
     <div><span>Rendement par an</span><b class="${n(r.tri) >= 0 ? "up" : "down"}">${esc(triTxt)}</b></div>
     <div><span>Face à l'ETF Monde</span><b class="${ecart == null ? "" : ecart >= 0 ? "up" : "down"}">${ecart == null ? "-" : esc(signe(ecart)) + " €"}</b></div>
   </div>
+  <section class="bsec entre" id="bPrev"></section>
   <section class="bsec entre"><h2>Investissements <button id="bMode">${UI.mode === "jour" ? "Aujourd'hui" : "Depuis l'achat"} ${ICO.bas}</button></h2>
     ${groupes.inv || (groupes.crypto ? "" : `<p class="vide-liste">Rien d'acheté pour l'instant. Touche <b>Rechercher</b> pour trouver un ETF ou une action.</p>`)}
     ${groupes.crypto ? `<p class="groupe">Cryptos</p>${groupes.crypto}` : ""}
@@ -143,6 +144,7 @@ function rendu() {
   ${r.refus.length ? `<p class="msg err">${esc(r.refus.length)} opération(s) n'ont pas pu se faire (${esc([...new Set(r.refus.map(x => x.motif))].join(", "))}). Touche-les dans l'historique pour les retirer.</p>` : ""}
   ${mentions()}`;
   dessine();
+  rendPrevision(pf, r);
   $("bPer").onclick = ev => { const b = ev.target.closest("button"); if (!b) return; UI.per = b.dataset.p; rendu(); };
   $("bComp").onchange = ev => { UI.compare = ev.target.checked; dessine(); };
   $("bMode").onclick = () => { UI.mode = UI.mode === "jour" ? "achat" : "jour"; rendu(); };
@@ -175,6 +177,88 @@ function histo(r) {
     const attr = j.src === "op" ? `data-op="${j.k}"` : j.plan ? `data-plan="${esc(j.plan)}"` : "";
     return `<button class="ligne" ${attr}>${t ? logo(j.sym, false) : `<span class="logo Action">€</span>`}<span><div class="nom">${esc(libs[j.type])}${t ? " · " + esc(t.nom) : ""}</div><div class="sous">${esc(sous)}</div></span><span class="droite">${droite}</span></button>`; }).join("")
     + (items.length > 8 ? `<button class="lien" id="bTout">${UI.toutHisto ? "Moins" : "Tout voir (" + items.length + ")"}</button>` : "");
+}
+
+
+/* ---------- prévision : 1 à 30 ans, selon ce que contient le portefeuille et les plans d'épargne ---------- */
+const HORIZONS = [1, 5, 10, 20, 30];
+const INFLATION = 0.02;
+let pvCache = {};
+function poidsDe(lignes) {
+  const tot = lignes.reduce((a, [, v]) => a + v, 0), o = {};
+  if (tot > 0) lignes.forEach(([s, v]) => { o[s] = (o[s] || 0) + v / tot; });
+  return o;
+}
+function calculePrevision(pf, r) {
+  if (UI.pvPf !== pf.id) { UI.pvPf = pf.id; UI.pvMensuel = null; }
+  const plans = (pf.plans || []).filter(planActif);
+  const mensuelPlans = plans.reduce((a, p) => a + n(p.montant), 0);
+  const mensuel = UI.pvMensuel ?? mensuelPlans;
+  const pExist = poidsDe(r.positions.map(p => [p.sym, p.valeur]));
+  let pVers = plans.length ? poidsDe(plans.map(p => [p.sym, n(p.montant)])) : pExist;
+  if (!Object.keys(pVers).length) pVers = {[(P.references || [])[0] || "IWDA.AS"]: 1};
+  const valeurTitres = r.positions.reduce((a, p) => a + p.valeur, 0);
+  const cle = JSON.stringify([pf.id, Math.round(valeurTitres), Math.round(r.especes), mensuel, pExist, pVers, P.maj]);
+  if (pvCache.cle !== cle) {
+    const sE = M.statsMelange(P, pExist), sV = M.statsMelange(P, pVers);
+    pvCache = {cle, mensuel, mensuelPlans, sE, sV, valeurTitres, plans: plans.length,
+      pts: M.prevision({existant: {valeur: valeurTitres, ...sE}, versements: {mensuel, ...sV}, especes: r.especes, ans: 30, chemins: 1000})};
+  }
+  return pvCache;
+}
+function rendPrevision(pf, r) {
+  const el = $("bPrev"); if (!el) return;
+  const pv = calculePrevision(pf, r), N = UI.pvAns, pt = pv.pts[N];
+  const aujourdhui = r.valeur, verseFutur = pv.mensuel * 12 * N;
+  const gain = pt.median - aujourdhui - verseFutur, reel = pt.median / Math.pow(1 + INFLATION, N);
+  const st = pv.valeurTitres > 0 ? pv.sE : pv.sV;
+  el.innerHTML = `<h2>Prévision <span style="color:var(--mute);font-size:14px;font-weight:600">si tu gardes ce cap</span></h2>
+    <div class="periodes" id="pvAns">${HORIZONS.map(a => `<button data-a="${a}" class="${a === N ? "on" : ""}">${a} an${a > 1 ? "s" : ""}</button>`).join("")}</div>
+    <div class="pvval"><span>Dans ${N} an${N > 1 ? "s" : ""} (${new Date().getFullYear() + N}), valeur probable</span>
+      <b class="num">≈ ${esc(fr(pt.median, 0))} €</b>
+      <em>entre <b>${esc(fr(pt.bas, 0))} €</b> et <b>${esc(fr(pt.haut, 0))} €</b> dans 8 cas sur 10</em></div>
+    <div class="bfig" id="pvFig" style="height:190px"><svg></svg><div class="bulle" hidden></div></div>
+    <div class="legend pvleg"><span><i style="background:var(--up)"></i>Valeur probable</span><span><i style="background:rgba(61,220,138,.25)"></i>8 cas sur 10</span><span><i class="tiret"></i>Argent mis</span></div>
+    <div class="recap">
+      <div><span>Valeur aujourd'hui</span><b>${esc(eur(aujourdhui, 0))}</b></div>
+      <div><span>Versements à venir</span><b>${esc(eur(pv.mensuel, 0))} / mois · ${esc(eur(verseFutur, 0))}</b></div>
+      <div><span>Gains estimés</span><b class="${gain >= 0 ? "up" : "down"}">${esc(signe(gain, 0))} €</b></div>
+      <div><span>En euros d'aujourd'hui (inflation 2 %)</span><b>≈ ${esc(eur(reel, 0))}</b></div>
+    </div>
+    <label class="champ"><span>Et si je versais chaque mois… ${pv.plans ? `(tes plans : ${esc(eur(pv.mensuelPlans, 0))})` : ""}</span><input id="pvM" inputmode="decimal" value="${esc(fr(pv.mensuel, 0).replace(/\s/g, ""))}"></label>
+    <p class="note" style="line-height:1.5">Hypothèses : ${esc(fr(st.mu * 100, 1))} % par an en moyenne et des hauts et bas de ${esc(fr(st.sigma * 100, 0))} % par an, tirés de l'historique de tes titres mais ramenés vers des valeurs de long terme (actions 7 à 8 %, or 4 %, obligations 3 %, crypto 10 %). 1 000 scénarios simulés. C'est une estimation, pas une promesse : les marchés peuvent faire bien mieux ou bien pire.</p>`;
+  el.querySelector("#pvAns").onclick = ev => { const b = ev.target.closest("button"); if (!b) return; UI.pvAns = Number(b.dataset.a); rendPrevision(pf, r); };
+  const inp = el.querySelector("#pvM");
+  inp.onchange = () => { const m = lireMontant(inp.value); UI.pvMensuel = m >= 0 ? m : null; rendPrevision(pf, r); };
+  dessineEventail($("pvFig"), pv.pts.slice(0, N + 1), aujourdhui, pv.mensuel);
+}
+/* éventail : la zone des 8 cas sur 10, la valeur probable, et l'argent mis */
+function dessineEventail(fig, pts, depart, mensuel) {
+  const svg = fig.querySelector("svg"), bulle = fig.querySelector(".bulle");
+  const W = svg.clientWidth || fig.clientWidth, H = svg.clientHeight || fig.clientHeight; if (!W) return;
+  const mis = a => depart + mensuel * 12 * a;
+  const hi = Math.max(...pts.map(p => p.haut)), lo = Math.min(0, ...pts.map(p => p.bas));
+  const x = i => 4 + i / Math.max(1, pts.length - 1) * (W - 8), y = v => 8 + (1 - (v - lo) / ((hi - lo) || 1)) * (H - 32);
+  const ligne = f => pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(f(p, i)).toFixed(1)).join("");
+  const bande = ligne(p => p.haut) + pts.slice().reverse().map((p, k) => "L" + x(pts.length - 1 - k).toFixed(1) + "," + y(p.bas).toFixed(1)).join("") + "Z";
+  const an0 = new Date().getFullYear();
+  svg.innerHTML = `<path d="${bande}" fill="#3ddc8a" fill-opacity=".16"/>
+    <path d="${ligne((p, i) => mis(i))}" fill="none" stroke="#7d958c" stroke-width="1.4" stroke-dasharray="4 4"/>
+    <path class="${calme ? "" : "trace-b"}" d="${ligne(p => p.median)}" fill="none" stroke="#3ddc8a" stroke-width="2.4" stroke-linejoin="round"/>
+    <text x="4" y="${H - 6}" fill="#7d958c" font-size="11">aujourd'hui</text><text x="${W - 4}" y="${H - 6}" fill="#7d958c" font-size="11" text-anchor="end">${an0 + pts.length - 1}</text>
+    <g class="cur" visibility="hidden"><line y1="0" y2="${H - 24}" stroke="#e7f0ea" stroke-opacity=".35"/><circle r="4.5" fill="#3ddc8a" stroke="#050b0a" stroke-width="2"/></g>`;
+  svg.querySelectorAll(".trace-b").forEach(p => { try { p.style.setProperty("--len", Math.ceil(p.getTotalLength()) + ""); } catch (e) {} });
+  fig._o = {pts, x, y, W, mis, an0};
+  if (fig._ecoute) return; fig._ecoute = true;
+  const bouge = ev => { const o = fig._o; if (!o) return; const rc = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(o.pts.length - 1, Math.round((ev.clientX - rc.left - 4) / (o.W - 8) * (o.pts.length - 1)))), p = o.pts[i], cx = o.x(i);
+    const g = svg.querySelector(".cur"); if (!g) return; g.setAttribute("visibility", "visible");
+    g.querySelector("line").setAttribute("x1", cx); g.querySelector("line").setAttribute("x2", cx);
+    g.querySelector("circle").setAttribute("cx", cx); g.querySelector("circle").setAttribute("cy", o.y(p.median));
+    bulle.hidden = false; bulle.style.left = Math.max(90, Math.min(o.W - 90, cx)) + "px";
+    bulle.innerHTML = `<div class="r">${o.an0 + i}${i ? ` (dans ${i} an${i > 1 ? "s" : ""})` : ""}</div><div>Probable <b class="num">${esc(eur(p.median, 0))}</b></div><div class="r">de ${esc(eur(p.bas, 0))} à ${esc(eur(p.haut, 0))}</div><div class="r">argent mis ${esc(eur(o.mis(i), 0))}</div>`; };
+  const sort = () => { bulle.hidden = true; svg.querySelector(".cur")?.setAttribute("visibility", "hidden"); };
+  fig.addEventListener("pointermove", bouge); fig.addEventListener("pointerdown", bouge); fig.addEventListener("pointerleave", sort); fig.addEventListener("pointercancel", sort);
 }
 
 /* ---------- périodes et courbe ---------- */
@@ -226,7 +310,7 @@ function courbe(fig, pts, series, fmt, cle) {
   const sort = () => { bulle.hidden = true; svg.querySelector(".cur")?.setAttribute("visibility", "hidden"); };
   fig.addEventListener("pointermove", bouge); fig.addEventListener("pointerdown", bouge); fig.addEventListener("pointerleave", sort); fig.addEventListener("pointercancel", sort);
 }
-new ResizeObserver(() => { if ($("bFig")) dessine(); const t = $("tFig"); if (t && t._redessine) t._redessine(); }).observe(document.body);
+new ResizeObserver(() => { if ($("bFig")) dessine(); if ($("pvFig") && actif() && UI.r) rendPrevision(actif(), UI.r); const t = $("tFig"); if (t && t._redessine) t._redessine(); }).observe(document.body);
 
 /* ---------- fiches (montent du bas) ---------- */
 let ficheEl = null;

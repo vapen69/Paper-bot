@@ -62,3 +62,30 @@ const s = [{t: "a", v: 100, verse: 100}, {t: "b", v: 150, verse: 140}, {t: "c", 
 proche(M.gainPeriode(s, "").gain, 20);
 proche(M.gainPeriode(s, "b").gain, 10);
 console.log("moteur bourse : ok");
+
+// prévision : sans volatilité, on retrouve les intérêts composés
+{
+  const pv = M.prevision({existant: {valeur: 1000, mu: 0.07, sigma: 0}, versements: {mensuel: 0, mu: 0.07, sigma: 0}, especes: 0, ans: 10, chemins: 20});
+  proche(pv[10].median, 1000 * Math.pow(1.07, 10), 1e-6);
+  proche(pv[10].bas, pv[10].haut, 1e-6);
+  const pv2 = M.prevision({existant: {valeur: 0, mu: 0, sigma: 0}, versements: {mensuel: 100, mu: 0, sigma: 0}, especes: 50, ans: 2, chemins: 5});
+  proche(pv2[2].median, 2450, 1e-6); proche(pv2[2].verse, 2400);
+  // avec de la volatilité : fourchette ordonnée, médiane proche du rendement supposé, résultat stable (graine fixe)
+  const pv3 = M.prevision({existant: {valeur: 1000, mu: 0.07, sigma: 0.16}, versements: {mensuel: 0, mu: 0.07, sigma: 0.16}, especes: 0, ans: 20});
+  assert.ok(pv3[20].bas < pv3[20].median && pv3[20].median < pv3[20].haut);
+  assert.ok(Math.abs(Math.log(pv3[20].median / 1000) / 20 - Math.log(1.07)) < 0.01);
+  const pv4 = M.prevision({existant: {valeur: 1000, mu: 0.07, sigma: 0.16}, versements: {mensuel: 0, mu: 0.07, sigma: 0.16}, especes: 0, ans: 20});
+  proche(pv3[20].median, pv4[20].median);
+}
+// rendement d'un titre : ramené vers le long terme de son type
+{
+  const dates = [], v = [];
+  for (let k = 0; k < 400; k++) { dates.push(M.jourIso(new Date(Date.UTC(2000, 0, 7 + 7 * k)))); v.push(10 * Math.pow(1.6, k / 52)); }
+  const Q = {dates, titres: {X: {debut: 0, v, type: "Action"}, Y: {debut: 0, v: v.map(() => 5), type: "ETF"}}};
+  proche(M.rendementTitre(Q, "X"), 0.08 + 0.02, 1e-9);   // +60 %/an plafonné à 8 % + 2 points
+  const ry = M.rendementTitre(Q, "Y");                    // plat sur 7,7 ans : tiré vers le bas, jamais sous 7 % - 2 points
+  assert.ok(ry >= 0.05 - 1e-12 && ry < 0.07);
+  const st = M.statsMelange(Q, {X: 0.5, Y: 0.5});
+  proche(st.mu, 0.5 * 0.10 + 0.5 * ry, 1e-9); assert.ok(st.sigma >= 0);
+}
+console.log("prévision : ok");
