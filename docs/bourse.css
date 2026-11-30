@@ -23,7 +23,7 @@ body.bourse::before{opacity:.7}
 .bgain .lab{color:var(--mute);font-weight:500;font-size:14px}
 .tri{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;margin-right:5px;vertical-align:1px}
 .tri.up{border-bottom:9px solid var(--up)}.tri.down{border-top:9px solid var(--down)}
-.bfig{position:relative;height:210px;margin:14px -4px 4px;touch-action:pan-y}
+.bfig{position:relative;height:210px;margin:14px -4px 4px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .bfig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .bfig .bulle{top:-4px}
 .bfig .vide{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:14px;text-align:center;padding:0 20px}
@@ -128,3 +128,15 @@ body.bourse::before{opacity:.7}
 .modele span{color:var(--mute);font-size:13px;grid-column:1/-1;line-height:1.4}
 .barre{display:flex;height:6px;border-radius:9px;overflow:hidden;gap:2px;grid-column:1/-1;margin-top:4px}
 .barre i{display:block;height:100%}
+
+/* prévision */
+.pvval{padding:12px 0 0}
+.pvval span{display:block;color:var(--mute);font-size:14px;font-weight:600}
+.pvval>b{display:block;font-family:var(--sans);font-weight:700;letter-spacing:-1.2px;font-size:clamp(32px,9.5vw,44px);line-height:1.15;margin-top:2px}
+.pvval em{display:block;font-style:normal;color:var(--mute);font-size:14px;margin-top:2px}
+.pvval em b{color:var(--ink);font-variant-numeric:tabular-nums}
+#pvAns button{font-size:12.5px}
+.pvleg{display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12px;margin:2px 0 4px}
+.pvleg span{display:inline-flex;align-items:center;gap:6px}
+.pvleg i{display:inline-block;width:14px;height:8px;border-radius:3px}
+.pvleg i.tiret{height:0;border-top:2px dashed var(--mute);border-radius:0}
