@@ -20,3 +20,11 @@ et une copie expérimentale du classement Polymarket (en veille si le classement
 L'état est publié sur la branche `data-arena` et affiché dans la carte « Arène » de poly.html.
 L'arène repère des pistes : aucune stratégie ne passe dans le bot en direct sans réussir la règle de recherche fixée à
 l'avance. Le bot en direct (`polybot/`) et son état ne sont pas touchés.
+
+## Simulateur bourse (argent fictif)
+
+Page https://vapen69.github.io/Paper-bot/bourse.html (onglet « Bourse ») : portefeuilles fictifs d'ETF, d'actions,
+d'or et de crypto, façon Trade Republic (achats et ventes à 1 € de frais, plans d'épargne gratuits, départ possible
+dans le passé). Les portefeuilles sont gardés dans le navigateur ; « Copier le lien » les recopie sur un autre appareil.
+Cours : workflow « Prix bourse » (`bourse/`), source Tiingo (secret `TIINGO_API_KEY`, compte gratuit) et taux BCE,
+publiés sur la branche `data-bourse` chaque soir.
