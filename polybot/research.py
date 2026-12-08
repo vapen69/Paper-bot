@@ -20,11 +20,15 @@ Méthode
 RÈGLE DE SÉLECTION, écrite avant de voir le moindre résultat (fonction choisir) :
 1. une stratégie est éligible si, sur le dernier tiers (jamais vu), coûts déduits :
    au moins 50 trades sur au moins 30 événements différents ; rendement moyen par trade positif avec un t de
-   Student par événement >= 2,5 (seuil relevé car 4 stratégies sont testées) ; rendement sur capital immobilisé
+   Student par événement >= 2,65 (2,5 pour 4 stratégies, relevé à 2,65 le 08/12/2026 avant tout résultat, quand
+   on est passé à 6 stratégies : même risque global de faux positif, correction de Šidák) ; rendement sur capital immobilisé
    supérieur à celui de la référence « hasard » ; pire baisse du portefeuille simulé <= 25 % ; et rendement moyen
    encore positif avec les frais taker au plus haut taux officiel (0,07) appliqués à tous les marchés
    (ce test de résistance s'appelait « 1000 points de base » avec l'ancienne formule, fausse et environ 4 à 10 fois
-   trop chère ; corrigé le 29/11/2026 d'après la documentation, le reste de la règle est inchangé) ;
+   trop chère ; corrigé le 29/11/2026 d'après la documentation, le reste de la règle est inchangé).
+   Pour une stratégie par ordre limite (maker, que Polymarket ne facture jamais), ce test de résistance devient :
+   rendement encore positif quand l'ordre n'est compté exécuté que si le prix passe 2 centimes (au lieu de 1)
+   sous la limite (écrit le 08/12/2026, avant tout résultat) ;
 2. parmi les éligibles, on retient le meilleur rendement annualisé du portefeuille simulé ;
 3. si aucune n'est éligible, on le dit : aucune stratégie n'est validée. Le bot tourne alors en mode observation :
    il scanne et montre ses signaux, mais ne mise rien.
@@ -40,7 +44,7 @@ from pathlib import Path
 import numpy as np
 
 from . import api, config, execution
-from .strategies import H, JOUR, REFERENCE, STRATEGIES
+from .strategies import H, JOUR, ORDRE_LIMITE, REFERENCE, STRATEGIES
 
 RACINE = Path(__file__).resolve().parent.parent
 SORTIE = RACINE / "polybot_out"
@@ -58,14 +62,15 @@ BUDGET_TELECHARGEMENT_S = 100 * 60
 # ---------- protocole ----------
 PART_APPRENTISSAGE = 2 / 3
 TRADES_MIN_GRILLE = 30
-TRADES_MIN, EVENEMENTS_MIN, T_MIN, DD_MAX = 50, 30, 2.5, 25.0
+TRADES_MIN, EVENEMENTS_MIN, T_MIN, DD_MAX = 50, 30, 2.65, 25.0
 FRAIS_STRESS_TAUX = config.FRAIS_TAUX_MAX   # 0,07 : plus haut taux officiel
 ECART_MAX_EXECUTION_S = 24 * H  # si le point suivant est à plus de 24 h, on ne peut pas prétendre exécuter
 
 REGLE = ("Éligible si, sur le dernier tiers jamais vu et coûts déduits : au moins 50 trades sur 30 événements, "
-         "rendement moyen positif avec t par événement >= 2,5, rendement sur capital immobilisé supérieur à la "
+         "rendement moyen positif avec t par événement >= 2,65 (6 stratégies testées), rendement sur capital immobilisé supérieur à la "
          "référence hasard, pire baisse du portefeuille simulé <= 25 %, et rendement moyen encore positif avec "
-         "les frais taker au plus haut taux officiel (0,07 x prix x (1 - prix) par part) partout. Parmi les éligibles : "
+         "les frais taker au plus haut taux officiel (0,07 x prix x (1 - prix) par part) partout (pour un ordre limite, "
+         "sans frais : rendement encore positif si l'exécution exige que le prix passe 2 centimes sous la limite). Parmi les éligibles : "
          "meilleur rendement annualisé du portefeuille simulé. Sinon : aucune stratégie validée, mode observation "
          "sans mise.")
 
@@ -103,7 +108,10 @@ def simuler_marche(m, nom, params, couts=None):
     n = len(t)
     if n < 2:
         return []
-    cote = strat["fn"](t, p, m.get("fin"), {"id": m["id"], "oui_non": m.get("oui_non")}, **params)
+    cote = strat["fn"](t, p, m.get("fin"), {"id": m["id"], "oui_non": m.get("oui_non"),
+                                            "categorie": m.get("categorie")}, **params)
+    if strat.get("maker"):
+        return _simuler_limite(m, strat, cote, couts)
     limite, sortie_h = params.get("prix_max"), params.get("sortie_h")
     trades, libre_a = [], -math.inf
     for i in np.nonzero(cote >= 0)[0]:
@@ -134,6 +142,46 @@ def simuler_marche(m, nom, params, couts=None):
                        "categorie": m.get("categorie", "autre"), "cote": c, "t_in": t_in, "t_out": t_out,
                        "cout": cout, "revenu": revenu, "rend": revenu / cout - 1.0,
                        "jours": max((t_out - t_in) / JOUR, 1 / 24), "motif": motif})
+        libre_a = t_out
+        if len(trades) >= strat["max_entrees"]:
+            break
+    return trades
+
+
+def _simuler_limite(m, strat, cote, couts):
+    """Achat par ordre limite (maker) : limite = prix au signal - retrait, connu à l'instant du signal. Exécuté au
+    premier point, dans les duree_h heures, où le prix est passé `traversee` sous la limite (x spread_mult dans le
+    scénario prudent) : on suppose être servi en dernier, donc seulement quand des vendeurs passent à travers.
+    C'est aussi là qu'apparaît la sélection adverse : on n'est servi que si le prix continue de baisser.
+    Payé exactement la limite, sans frais. Gardé jusqu'à la résolution (aucun frais au règlement)."""
+    t, p = m["t"], m["p"]
+    n = len(t)
+    duree, retrait = ORDRE_LIMITE["duree_h"] * H, ORDRE_LIMITE["retrait"]
+    traversee = ORDRE_LIMITE["traversee"] * couts["spread_mult"]
+    trades, libre_a = [], -math.inf
+    for i in np.nonzero(cote >= 0)[0]:
+        if t[i] < libre_a:
+            continue
+        c = int(cote[i])
+        limite = round((float(p[i]) if c == 0 else 1.0 - float(p[i])) - retrait, 4)
+        if limite < 0.02 or limite > config.PRIX_ENTREE_MAX:
+            continue
+        k = i + 1
+        while k < n and t[k] <= t[i] + duree:
+            y = float(p[k]) if c == 0 else 1.0 - float(p[k])
+            if y <= limite - traversee + 1e-9:
+                break
+            k += 1
+        if k >= n or t[k] > t[i] + duree:
+            libre_a = t[i] + duree                                     # ordre annulé, pas d'autre avant
+            continue
+        t_in = float(t[k])
+        revenu = m["issue0"] if c == 0 else 1.0 - m["issue0"]
+        t_out = max(float(m["cloture"]), t_in + H)
+        trades.append({"marche": m["id"], "evenement": m.get("evenement") or m["id"],
+                       "categorie": m.get("categorie", "autre"), "cote": c, "t_in": t_in, "t_out": t_out,
+                       "cout": limite, "revenu": revenu, "rend": revenu / limite - 1.0,
+                       "jours": max((t_out - t_in) / JOUR, 1 / 24), "motif": "resolution"})
         libre_a = t_out
         if len(trades) >= strat["max_entrees"]:
             break
@@ -288,7 +336,10 @@ def choisir(resultats):
             refus.append("ne bat pas la référence hasard sur le capital immobilisé")
         if s["portefeuille"]["drawdown_max_pct"] > DD_MAX:
             refus.append(f"pire baisse trop forte ({s['portefeuille']['drawdown_max_pct']:.0f} %)")
-        if s["scenarios"]["frais_actuels"]["rend_moyen_pct"] <= 0:
+        if STRATEGIES.get(s["nom"], {}).get("maker"):
+            if s["scenarios"]["spread_double"]["rend_moyen_pct"] <= 0:
+                refus.append("ne survit pas à une exécution plus exigeante (prix 2 centimes sous la limite)")
+        elif s["scenarios"]["frais_actuels"]["rend_moyen_pct"] <= 0:
             refus.append("ne survit pas aux frais taker au taux maximum")
         s["eligible"], s["refus"] = not refus, refus
         if not refus:
@@ -402,7 +453,7 @@ def ecrire(resultat, dossier=SORTIE):
         "## Règle de sélection (fixée avant les résultats)", "", r["regle_selection"], "",
         "## Résultats sur la période jamais vue, coûts déduits", "",
         "| Stratégie | Trades | Gagnants | Prix moyen payé | Gain par part | Rendement par trade | t | Jours bloqués | "
-        "Capital immobilisé (par an) | Pire série | Portefeuille 100 $ | Pire baisse | Avec frais max (0,07) | Éligible |",
+        "Capital immobilisé (par an) | Pire série | Portefeuille 100 $ | Pire baisse | Test de résistance (1) | Éligible |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in r["strategies"]:
@@ -412,8 +463,10 @@ def ecrire(resultat, dossier=SORTIE):
             f"{o['avantage_cts']:+.2f} c | {_p(o['rend_moyen_pct'])} | {o['t_stat']:.2f} | {o['jours_moyens']:.1f} | "
             f"{o['rend_capital_temps_an_pct']:+.0f} % | {o['pire_serie_pertes']} | {_p(pf['rendement_pct'])} "
             f"({pf['nb_trades']} trades) | {pf['drawdown_max_pct']:.0f} % | "
-            f"{_p(s['scenarios']['frais_actuels']['rend_moyen_pct'])} | {'oui' if s['eligible'] else 'non'} |")
-    lignes += ["", "## Détail par stratégie", ""]
+            f"{_p(s['scenarios']['spread_double' if STRATEGIES.get(s['nom'], {}).get('maker') else 'frais_actuels']['rend_moyen_pct'])} | "
+            f"{'oui' if s['eligible'] else 'non'} |")
+    lignes += ["", "(1) Frais taker au taux maximum (0,07) partout ; pour l'ordre limite (maker, sans frais) : exécution "
+               "seulement si le prix passe 2 centimes sous la limite.", "", "## Détail par stratégie", ""]
     for s in r["strategies"]:
         a = s["apprentissage"]
         lignes += [f"### {s['nom']}", "", s["description"], "",

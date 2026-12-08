@@ -73,6 +73,29 @@ def contre_mouvement(t, p, fin, infos, ecart, fenetre_h, sortie_h):
     return cote
 
 
+def contre_mouvement_hors_sport(t, p, fin, infos, ecart, fenetre_h, sortie_h):
+    """Contre mouvement, sauf sur le sport : en plein match, un gros mouvement est souvent une vraie information
+    (un point, un but), pas un excès. Ajoutée le 08/12/2026, avant tout résultat."""
+    if infos.get("categorie") == "sport":
+        return np.full(len(t), -1)
+    return contre_mouvement(t, p, fin, infos, ecart, fenetre_h, sortie_h)
+
+
+def contre_mouvement_maker(t, p, fin, infos, ecart, fenetre_h, filtre):
+    """Même signal que contre_mouvement, mais l'achat se fait par ORDRE LIMITE (maker : aucun frais chez
+    Polymarket). L'exécution, prudente, est simulée par la recherche (voir ORDRE_LIMITE)."""
+    if filtre == "hors_sport" and infos.get("categorie") == "sport":
+        return np.full(len(t), -1)
+    return contre_mouvement(t, p, fin, infos, ecart, fenetre_h, None)
+
+
+# Ordre limite simulé (recherche et arène) : prix limite = prix du signal moins `retrait` ; l'ordre n'est compté
+# comme exécuté que si le prix passe ensuite AU MOINS `traversee` sous la limite (on se suppose dernier de la file),
+# avant `duree_h` heures ; sinon il est annulé. Aucun frais (les makers ne paient jamais chez Polymarket) et aucune
+# remise ni récompense de liquidité comptée (prudence). Fixé le 08/12/2026, avant tout résultat.
+ORDRE_LIMITE = {"retrait": 0.01, "traversee": 0.01, "duree_h": 6}
+
+
 def _tirage(identifiant, ts):
     """Nombre pseudo-aléatoire stable dans [0, 1) qui ne dépend que du marché et de l'instant."""
     h = hashlib.sha256(f"{identifiant}:{int(ts)}".encode()).digest()
@@ -122,6 +145,19 @@ STRATEGIES = {
         "description": "Parier contre un gros mouvement de prix (retour après excès), sortie après 24 h ou à la "
                        "résolution.",
         "grille": _grille(ecart=[0.08, 0.15], fenetre_h=[3, 12], sortie_h=[24, None]),
+    },
+    "contre_mouvement_hors_sport": {
+        "fn": contre_mouvement_hors_sport, "max_entrees": 3,
+        "description": "Contre mouvement en excluant le sport (en plein match, un gros mouvement est souvent une "
+                       "vraie information). Achat immédiat, frais taker.",
+        "grille": _grille(ecart=[0.08, 0.15], fenetre_h=[3, 12], sortie_h=[24, None]),
+    },
+    "contre_mouvement_maker": {
+        "fn": contre_mouvement_maker, "max_entrees": 3, "maker": True,
+        "description": "Contre mouvement acheté par ordre limite 1 centime sous le prix (aucun frais), exécuté "
+                       "seulement si le prix passe ensuite 1 centime sous la limite dans les 6 h, gardé jusqu'à la "
+                       "résolution. Avec ou sans le sport.",
+        "grille": _grille(ecart=[0.08, 0.15], fenetre_h=[3, 12], filtre=["tous", "hors_sport"]),
     },
     "hasard": {
         "fn": hasard, "max_entrees": 1,
