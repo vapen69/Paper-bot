@@ -198,3 +198,78 @@ def test_aucune_strategie_n_affame_les_suivantes(arene, monkeypatch):
     arene.scanner()
     assert "200a" in arene.conc["achat_outsider"]["pf"].positions
     assert "200b" in arene.conc["contre_outsider_10"]["pf"].positions
+
+
+def _chute(monkeypatch, arene, m):
+    now = time.time()
+    pts = [(now - 3600 * k, 0.60) for k in range(12, 1, -1)] + [(now - 3600 * k, 0.40) for k in (1, 0)]
+    arene.univers = {m["id"]: m}
+    monkeypatch.setattr(api, "historique", lambda j, **k: pts)
+
+
+def test_ordre_limite_pose_puis_servi_sans_frais(arene, monkeypatch):
+    m = marche(8, prix0=0.40, jours=20)
+    _chute(monkeypatch, arene, m)
+    livre = {"8a": carnet_autour(0.40), "8b": carnet_autour(0.60)}
+    monkeypatch.setattr(api, "carnet", lambda j: livre[j])
+    arene.scanner_mouvements()
+    c = arene.conc["contre_mvt_maker"]
+    assert not c["pf"].positions and "8a" in c["ordres"]
+    o = c["ordres"]["8a"]
+    assert o["limite"] == pytest.approx(0.39)                      # 1 centime sous le prix du signal
+    # le prix vendeur touche la limite sans la traverser : pas servi
+    livre["8a"] = {"bids": [(0.385, 5000.0)], "asks": [(0.39, 5000.0)]}
+    arene.carnets.clear()
+    arene.suivre_ordres()
+    assert not c["pf"].positions and "8a" in c["ordres"]
+    # il passe 1 centime dessous : servi à la limite, sans frais
+    livre["8a"] = {"bids": [(0.37, 5000.0)], "asks": [(0.38, 5000.0)]}
+    arene.carnets.clear()
+    arene.suivre_ordres()
+    assert not c["ordres"] and "8a" in c["pf"].positions
+    p = c["pf"].positions["8a"]
+    assert p["prix_entree"] == pytest.approx(0.39) and c["pf"].frais_total == 0.0
+    assert arene.resume(c)["maker"] is True
+
+
+def test_ordre_limite_annule_apres_6_h(arene, monkeypatch):
+    m = marche(9, prix0=0.40, jours=20)
+    _chute(monkeypatch, arene, m)
+    monkeypatch.setattr(api, "carnet", lambda j: carnet_autour(0.40 if j == "9a" else 0.60))
+    arene.scanner_mouvements()
+    c = arene.conc["contre_mvt_maker"]
+    c["ordres"]["9a"]["expire"] = time.time() - 1
+    arene.suivre_ordres()
+    assert not c["ordres"] and not c["pf"].positions
+    # un second signal sur le même marché ne pose pas deux ordres
+    arene.scanner_mouvements()
+    arene.scanner_mouvements()
+    assert len(c["ordres"]) == 1
+
+
+def test_hors_sport_ignore_les_matchs(arene, monkeypatch):
+    m = marche(10, prix0=0.40, jours=20, categorie="sport")
+    _chute(monkeypatch, arene, m)
+    monkeypatch.setattr(api, "carnet", lambda j: carnet_autour(0.40 if j == "10a" else 0.60))
+    arene.scanner_mouvements()
+    assert "10a" in arene.conc["contre_mvt_15_3h"]["pf"].positions
+    assert not arene.conc["contre_mvt_hors_sport"]["pf"].positions
+    assert not arene.conc["contre_mvt_maker_hors_sport"]["ordres"] and arene.conc["contre_mvt_maker"]["ordres"]
+
+
+def test_remise_a_zero_quand_la_version_change(arene, monkeypatch):
+    m = marche(11, prix0=0.92, jours=2)
+    monkeypatch.setattr(api, "carnet", lambda j: carnet_autour(0.92))
+    assert arene.tenter(arene.conc["favori_3j"], m, 0, "test", limite=0.97) is None
+    arene.sauver()
+    f = runner.DATA / "state_arena.json"
+    e = json.loads(f.read_text())
+    assert e["version"] == C.VERSION
+    e["version"] = C.VERSION - 1
+    f.write_text(json.dumps(e))
+    relu = runner.Arene()
+    assert relu.remise_a_zero and not relu.conc["favori_3j"]["pf"].positions
+    assert all(abs(c["pf"].valeur() - C.CAPITAL_DEPART) < 1e-9 for c in relu.conc.values())
+    assert relu.manches[-1]["concurrents"][0]["id"] == C.CONCURRENTS[0]["id"]
+    relu.sauver()
+    assert runner.Arene().remise_a_zero is False                  # une seule fois

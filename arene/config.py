@@ -10,6 +10,11 @@ gardées jusqu'à la résolution (sauf sortie programmée). Chaque stratégie si
 """
 
 CAPITAL_DEPART = 100.0          # USDC fictifs par stratégie
+# Version de l'arène : quand elle change, tous les portefeuilles repartent de 100 $ (le résumé de l'ancienne
+# manche est gardé dans "manches_precedentes"). Version 2 (08/12/2026) : remise à zéro après la correction des frais
+# (les positions ouvertes avant le 29/11 avaient été facturées avec l'ancien calcul, trop cher) et ajout des
+# variantes ordre limite (maker) et hors sport.
+VERSION = 2
 REQUETES_PAR_S = 3.0            # un peu sous le bot en direct, qui tourne sur une autre machine
 
 # ---------- rythme ----------
@@ -82,6 +87,20 @@ CONCURRENTS = [
     {"id": "contre_mvt_15_3h_24h", "nom": "Contre mouvement, sortie 24 h", "famille": "mouvement",
      "regle": "contre_mouvement", "params": {"ecart": 0.15, "fenetre_h": 3, "sortie_h": 24}, "couleur": "#b7f171",
      "desc": "Comme le bot en direct, mais revente après 24 h au lieu d'attendre la résolution."},
+    {"id": "contre_mvt_hors_sport", "nom": "Contre mouvement hors sport", "famille": "mouvement",
+     "regle": "contre_mouvement_hors_sport", "params": {"ecart": 0.15, "fenetre_h": 3, "sortie_h": None},
+     "couleur": "#00c2a8",
+     "desc": "Contre mouvement 15 pts / 3 h, sans les matchs : en plein match, un gros mouvement est souvent une vraie "
+             "information (un point, un but), pas un excès."},
+    {"id": "contre_mvt_maker", "nom": "Contre mouvement, ordre limite", "famille": "mouvement", "maker": True,
+     "regle": "contre_mouvement_maker", "params": {"ecart": 0.15, "fenetre_h": 3, "filtre": "tous"},
+     "couleur": "#ffe066",
+     "desc": "Même signal, mais achat par ordre limite 1 centime sous le prix : aucun frais. Compté exécuté seulement "
+             "si le vrai prix vendeur passe 1 centime sous la limite dans les 6 h, sinon annulé."},
+    {"id": "contre_mvt_maker_hors_sport", "nom": "Ordre limite hors sport", "famille": "mouvement", "maker": True,
+     "regle": "contre_mouvement_maker", "params": {"ecart": 0.15, "fenetre_h": 3, "filtre": "hors_sport"},
+     "couleur": "#f4a261",
+     "desc": "Les deux pistes ensemble : ordre limite sans frais, et pas de sport."},
     {"id": "suivi_mvt_10_6h", "nom": "Suivi mouvement 10 pts / 6 h", "famille": "mouvement",
      "regle": "suivi_mouvement", "params": {"ecart": 0.10, "fenetre_h": 6, "sortie_h": None}, "couleur": "#c77dff",
      "desc": "L'inverse : suivre la tendance après un gros mouvement (-12,2 %/pari en recherche)."},

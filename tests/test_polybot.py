@@ -265,6 +265,60 @@ def test_execution_au_point_suivant_et_couts():
     assert research.demi_spread(0.95) == 0.01 and research.demi_spread(0.5) == 0.01
 
 
+def _marche_chute(prix_apres, categorie="autre", issue0=1.0):
+    p = np.array([0.6, 0.6, 0.6, 0.6, 0.42] + list(prix_apres))
+    t = 1_750_000_000 + 3600.0 * np.arange(len(p))
+    return {"id": "m", "evenement": "e", "categorie": categorie, "oui_non": True, "fin": float(t[-1] + 30 * 86400),
+            "cloture": float(t[-1] + 40 * 86400), "issue0": issue0, "frais_taux": 0.05, "t": t, "p": p}
+
+
+def test_ordre_limite_execute_seulement_si_le_prix_traverse():
+    params = {"ecart": 0.15, "fenetre_h": 3, "filtre": "tous"}
+    # chute de 18 points vue à t[4] : limite 0,41 ; il faut un prix <= 0,40 dans les 6 h
+    tr = research.simuler_marche(_marche_chute([0.405, 0.41, 0.40, 0.5]), "contre_mouvement_maker", params)
+    assert len(tr) == 1 and tr[0]["cout"] == pytest.approx(0.41) and tr[0]["cote"] == 0
+    assert tr[0]["t_in"] == 1_750_000_000 + 3600.0 * 7 and tr[0]["motif"] == "resolution"
+    assert tr[0]["rend"] == pytest.approx(1 / 0.41 - 1)                         # aucun frais
+    # le prix remonte sans passer sous la limite : ordre annulé, aucun trade
+    assert research.simuler_marche(_marche_chute([0.43, 0.45, 0.5, 0.5]), "contre_mouvement_maker", params) == []
+    # traversée trop tardive (au-delà de 6 h) : annulé aussi
+    assert research.simuler_marche(_marche_chute([0.42] * 6 + [0.30]), "contre_mouvement_maker", params) == []
+    # scénario prudent : il faut 2 centimes de traversée
+    assert research.simuler_marche(_marche_chute([0.40, 0.5]), "contre_mouvement_maker", params,
+                                   research.SCENARIOS["spread_double"]) == []
+    assert len(research.simuler_marche(_marche_chute([0.39, 0.5]), "contre_mouvement_maker", params,
+                                       research.SCENARIOS["spread_double"])) == 1
+
+
+def test_filtre_hors_sport():
+    m = _marche_chute([0.40, 0.5], categorie="sport")
+    assert research.simuler_marche(m, "contre_mouvement_maker", {"ecart": 0.15, "fenetre_h": 3, "filtre": "hors_sport"}) == []
+    assert len(research.simuler_marche(m, "contre_mouvement_maker", {"ecart": 0.15, "fenetre_h": 3, "filtre": "tous"})) == 1
+    p = {"ecart": 0.15, "fenetre_h": 3, "sortie_h": None}
+    assert research.simuler_marche(m, "contre_mouvement_hors_sport", p) == []
+    assert research.simuler_marche(m, "contre_mouvement", p) != []
+    assert research.simuler_marche(dict(m, categorie="politique"), "contre_mouvement_hors_sport", p) != []
+
+
+def test_regle_maker_resiste_a_l_execution_exigeante():
+    def s(nom, double):
+        o = {"nb_trades": 100, "nb_evenements": 60, "rend_moyen_pct": 5.0, "t_stat": 3.0, "rend_capital_temps_an_pct": 50.0}
+        return {"nom": nom, "oos": o, "portefeuille": {"drawdown_max_pct": 10.0, "rendement_an_pct": 20.0},
+                "scenarios": {"frais_actuels": {"rend_moyen_pct": -1.0}, "spread_double": {"rend_moyen_pct": double}}}
+    ref = {"nom": "hasard", "oos": {"nb_trades": 100, "nb_evenements": 60, "rend_moyen_pct": 0.0, "t_stat": 0.0,
+                                    "rend_capital_temps_an_pct": 0.0},
+           "portefeuille": {"drawdown_max_pct": 50.0, "rendement_an_pct": 0.0},
+           "scenarios": {"frais_actuels": {"rend_moyen_pct": 0.0}, "spread_double": {"rend_moyen_pct": 0.0}}}
+    # un maker n'est pas jugé sur les frais taker, mais sur l'exécution exigeante
+    assert research.choisir([s("contre_mouvement_maker", 1.0), ref])[0] == "contre_mouvement_maker"
+    assert research.choisir([s("contre_mouvement_maker", -1.0), ref])[0] is None
+    assert research.choisir([s("contre_mouvement", 1.0), ref])[0] is None
+    # seuil de t relevé à 2,65 (6 stratégies)
+    x = s("contre_mouvement_maker", 1.0)
+    x["oos"]["t_stat"] = 2.6
+    assert research.choisir([x, ref])[0] is None
+
+
 def test_marche_calibre_aucune_strategie_validee(tmp_path):
     r = research.analyser(research.synthetique(nb=250, graine=11), {"source": "synthetique"}, journal=lambda *_: None)
     assert r["choix"]["valide"] is False and r["choix"]["nom"] == config.STRATEGIE_DEFAUT
