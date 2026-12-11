@@ -2,11 +2,13 @@ name: Sonde temporaire
 on:
   push:
     branches: ["claude/**"]
-    paths: ["sonde/**", ".github/workflows/sonde.yml"]
+    paths: ["sonde/**", "rapide/**", ".github/workflows/sonde.yml"]
 jobs:
   sonde:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - run: pip install requests && python sonde/sonde.py
+      - run: pip install requests
+      - run: DUREE_MAX_S=420 PUBLIER=0 python -m rapide.runner
+      - run: python sonde/resume.py
