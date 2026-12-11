@@ -1,0 +1,12 @@
+name: Sonde temporaire
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["sonde/**", ".github/workflows/sonde.yml"]
+jobs:
+  sonde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests && python sonde/sonde.py
