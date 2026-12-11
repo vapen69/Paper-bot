@@ -217,12 +217,13 @@ const VUE_ACCUEIL = `
     <span class="rgo">Voir le détail<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
   </a>
   <a class="rarene entre" id="rArene" data-vue="poly" data-ancre="aFig" href="${T.lienVue ? "#polymarket" : "poly.html"}"><span class="rnom"><span>Arène Polymarket</span><b id="rAreneTxt">chargement…</b></span><span class="num" id="rAreneVal"></span></a>
+  ${T.lienVue ? "" : `<a class="rarene entre" id="rRapide" href="rapide.html"><span class="rnom"><span>Bot rapide</span><b>Polymarket 5 et 15 min, en direct, pour le plaisir</b></span><span class="num">›</span></a>`}
   ${T.lienVue ? "" : `<a class="rarene entre" id="rBourse" href="bourse.html"><span class="rnom"><span>Simulateur bourse</span><b id="rBourseTxt">ETF, actions, or : tes portefeuilles fictifs</b></span><span class="num">›</span></a>`}
   <p class="note" id="rMaj"></p>`;
 
 const app = document.getElementById("app");
 app.innerHTML = `<div class="wrap">
-  <div class="top"><nav class="switch" aria-label="Choix du bot"><span class="glis" id="glis"></span><a data-vue="accueil" href="${T.lienVue ? "#accueil" : "accueil.html"}"><i></i>Accueil</a><a data-vue="crypto" href="${T.lienVue ? "#crypto" : "index.html"}"><i></i>Crypto</a><a data-vue="poly" href="${T.lienVue ? "#polymarket" : "poly.html"}"><i></i>Polymarket</a>${T.lienVue ? "" : `<a href="bourse.html"><i></i>Bourse</a>`}</nav><span class="horloge num" id="horloge"></span></div>
+  <div class="top"><nav class="switch" aria-label="Choix du bot"><span class="glis" id="glis"></span><a data-vue="accueil" href="${T.lienVue ? "#accueil" : "accueil.html"}"><i></i>Accueil</a><a data-vue="crypto" href="${T.lienVue ? "#crypto" : "index.html"}"><i></i>Crypto</a><a data-vue="poly" href="${T.lienVue ? "#polymarket" : "poly.html"}"><i></i><span>Poly<span class="long">market</span></span></a>${T.lienVue ? "" : `<a href="bourse.html"><i></i>Bourse</a><a href="rapide.html"><i></i>Rapide</a>`}</nav><span class="horloge num" id="horloge"></span></div>
   <div id="vueAccueil" hidden>${VUE_ACCUEIL}</div><div id="vueCrypto" hidden>${VUE_CRYPTO}</div><div id="vuePoly" class="poly" hidden>${VUE_POLY}</div></div>`;
 
 const VUES = {accueil: ["vueAccueil", "#accueil", "accueil.html", "Paper Bot"], crypto: ["vueCrypto", "#crypto", "index.html", "Paper Bot · Crypto"], poly: ["vuePoly", "#polymarket", "poly.html", "Paper Bot · Polymarket"]};

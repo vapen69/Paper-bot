@@ -75,7 +75,7 @@ function choisirTitre(sym, iso) {
 /* ---------- rendu principal ---------- */
 const app = $("app");
 app.innerHTML = `<div class="wrap">
-  <div class="top"><nav class="switch" aria-label="Choix de la vue"><span class="glis" id="glis"></span><a href="accueil.html"><i></i>Accueil</a><a href="index.html"><i></i>Crypto</a><a href="poly.html"><i></i>Polymarket</a><a href="bourse.html" class="on" aria-current="page"><i></i>Bourse</a></nav></div>
+  <div class="top"><nav class="switch" aria-label="Choix de la vue"><span class="glis" id="glis"></span><a href="accueil.html"><i></i>Accueil</a><a href="index.html"><i></i>Crypto</a><a href="poly.html"><i></i><span>Poly<span class="long">market</span></span></a><a href="bourse.html" class="on" aria-current="page"><i></i>Bourse</a><a href="rapide.html"><i></i>Rapide</a></nav></div>
   <div id="corps"><p class="charge">Chargement des cours…</p></div>
 </div>
 <div class="bbas" id="bbas" hidden><div><button class="pastille" id="bRech">Rechercher ${ICO.loupe}</button><button class="pastille" id="bTransf">Transférer ${ICO.transfert}</button></div></div>

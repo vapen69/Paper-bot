@@ -112,3 +112,29 @@ def test_reinitialisation_et_version(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "VERSION", C.VERSION + 1)
     b2 = R.Rapide()
     assert b2.cash == C.CAPITAL_DEPART and b2.manches and b2.manches[-1]["valeur"] == 50.0
+
+
+def test_revente_sur_carnet_relu(tmp_path, monkeypatch):
+    b = bot_vide(tmp_path, monkeypatch)
+    now = time.time()
+    m = R.parse_marche_rapide({"id": "8", "outcomes": '["Up","Down"]', "clobTokenIds": '["u","d"]',
+                               "feesEnabled": True, "feeSchedule": {"rate": 0.01}}, "sol", "5m", int(now) - 100)
+    m["fin"] = int(now) + 200
+    m["carnets"] = [{"asks": [(0.40, 500)], "bids": [(0.39, 500)]}, {"asks": [(0.62, 500)], "bids": [(0.60, 500)]}]
+    b.marches[m["slug"]] = m
+    livre = {"u": m["carnets"][0], "d": m["carnets"][1]}
+    monkeypatch.setattr(b, "lire_carnets", lambda j: livre)
+    b.acheter(m, 0, 0.50, 0.09)
+    pid, pos = next(iter(b.positions.items()))
+    # le marché monte à 70 c alors que le bot estime 55 % : il revend, sur le carnet relu (69 c après latence)
+    m["carnets"][0] = {"asks": [(0.71, 500)], "bids": [(0.70, 500)]}
+    livre["u"] = {"asks": [(0.70, 500)], "bids": [(0.69, 500)]}
+    b.revendre(pid, pos, m, 0.55)
+    assert not b.positions and b.stats["reventes"] == 1
+    assert b.trades[-1]["prix"] == pytest.approx(0.69) and b.trades[-1]["pnl"] > 0
+    # un carnet relu qui s'effondre de plus d'un centime : pas d'exécution
+    b.acheter(m, 0, 0.80, 0.09)
+    pid, pos = next(iter(b.positions.items()))
+    livre["u"] = {"asks": [(0.50, 500)], "bids": [(0.40, 500)]}
+    b.revendre(pid, pos, m, 0.55)
+    assert pid in b.positions

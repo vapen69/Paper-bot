@@ -49,3 +49,15 @@ def test_page_bourse_reliee():
     sw = (DOCS / "sw.js").read_text(encoding="utf-8")
     for f in ("bourse.html", "bourse.js", "bourse-moteur.js", "bourse.css"):
         assert f'"{f}"' in sw and (DOCS / f).exists()
+
+
+def test_page_rapide_reliee():
+    html = (DOCS / "rapide.html").read_text(encoding="utf-8")
+    assert 'rel="manifest"' in html and "viewport-fit=cover" in html and 'src="rapide.js"' in html
+    js = (DOCS / "rapide.js").read_text(encoding="utf-8")
+    assert "data-rapide" in js and "Pour le plaisir" in js
+    for f in ("tableau.js", "bourse.js"):
+        assert 'href="rapide.html"' in (DOCS / f).read_text(encoding="utf-8")
+    sw = (DOCS / "sw.js").read_text(encoding="utf-8")
+    for f in ("rapide.html", "rapide.js", "rapide.css"):
+        assert f'"{f}"' in sw and (DOCS / f).exists()

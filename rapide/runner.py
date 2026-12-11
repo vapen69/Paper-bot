@@ -389,8 +389,11 @@ class Rapide:
         self.parier_hasard(m, total / max(v, 1e-9))
 
     def revendre(self, pid, pos, m, proba_cote):
-        c = m["carnets"][pos["cote"]]
-        ex = M.vendre(c["bids"], pos["parts"], m["frais_taux"])
+        bid_vu = m["carnets"][pos["cote"]]["bids"][0][0]
+        time.sleep(C.LATENCE_S)                             # même latence qu'à l'achat : carnet relu avant d'exécuter
+        frais = self.lire_carnets([pos["jeton"]]).get(pos["jeton"])
+        bids = [(p, q) for p, q in (frais or {}).get("bids", []) if p >= bid_vu - C.GLISSEMENT_MAX - 1e-9]
+        ex = M.vendre(bids, pos["parts"], m["frais_taux"])
         if not ex:
             return
         part = ex["parts"] / pos["parts"]
