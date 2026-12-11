@@ -3,8 +3,8 @@
    Toujours le réseau d'abord : une nouvelle version du tableau arrive dès qu'on rouvre l'appli.
    Les données des bots et les prix (GitHub raw, API GitHub, Kraken, Polymarket) ne passent jamais par ce cache :
    on ne les intercepte pas, donc on n'affiche jamais une valeur périmée en la faisant passer pour fraîche. */
-const CACHE = "paperbot-coquille-v3";
-const COQUILLE = ["./", "accueil.html", "index.html", "poly.html", "bourse.html", "bourse.css", "bourse.js", "bourse-moteur.js", "tableau.css", "tableau.js", "manifest.webmanifest", "icones/icone-192.png", "icones/apple-touch-icon.png"];
+const CACHE = "paperbot-coquille-v4";
+const COQUILLE = ["./", "accueil.html", "index.html", "poly.html", "bourse.html", "bourse.css", "bourse.js", "bourse-moteur.js", "rapide.html", "rapide.css", "rapide.js", "tableau.css", "tableau.js", "manifest.webmanifest", "icones/icone-192.png", "icones/apple-touch-icon.png"];
 
 self.addEventListener("install", ev => {
   ev.waitUntil(caches.open(CACHE).then(c => c.addAll(COQUILLE)).catch(() => {}).then(() => self.skipWaiting()));

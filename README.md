@@ -21,6 +21,17 @@ L'état est publié sur la branche `data-arena` et affiché dans la carte « Ar�
 L'arène repère des pistes : aucune stratégie ne passe dans le bot en direct sans réussir la règle de recherche fixée à
 l'avance. Le bot en direct (`polybot/`) et son état ne sont pas touchés.
 
+## Bot Polymarket rapide (pour le plaisir, argent fictif)
+
+Le workflow « Bot Polymarket rapide » (`rapide/`) joue les marchés crypto « Up or Down » de 5 et 15 minutes (BTC, ETH,
+SOL, XRP, DOGE, BNB, HYPE) avec 100 USDC fictifs à lui. Toutes les 2 s il compare le prix du marché à une probabilité
+calculée avec le prix réel de la crypto (OKX), achète si l'écart dépasse 5 centimes frais déduits, revend avant la fin
+si le marché paie plus que sa valeur estimée, sinon attend le résultat officiel. Exécutions simulées sur les vrais
+carnets CLOB relus après une latence de 0,4 s, frais taker officiels (taux lu sur chaque marché). Un jumeau « hasard »
+fait les mêmes mises sur un côté tiré au sort. Stratégie NON validée : c'est un spectacle, pas une méthode.
+État sur la branche `data-rapide`, page `docs/rapide.html` (onglet « Rapide »), commandes par le workflow
+« Commande bot rapide » (control_rapide.json). Le bot principal (`polybot/`) et l'arène ne sont pas touchés.
+
 ## Simulateur bourse (argent fictif)
 
 Page https://vapen69.github.io/Paper-bot/bourse.html (onglet « Bourse ») : portefeuilles fictifs d'ETF, d'actions,
